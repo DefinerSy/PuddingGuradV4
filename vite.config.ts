@@ -3,5 +3,6 @@ import react from "@vitejs/plugin-react";
 import vue from "@vitejs/plugin-vue";
 
 export default defineConfig({
+  base: process.env.VITE_BASE_PATH ?? "/",
   plugins: [react(), vue()],
 });
