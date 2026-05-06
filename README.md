@@ -22,6 +22,23 @@ npm run dev
 npm run build
 ```
 
+GitHub Pages 本地构建预览：
+
+```bash
+VITE_BASE_PATH=/PuddingGuradV4/ npm run build
+npm run preview
+```
+
+## 部署
+
+项目已配置 GitHub Actions 工作流 `.github/workflows/deploy-pages.yml`。合并到 `main` 后，工作流会：
+
+1. 使用 Node.js 22 安装依赖。
+2. 使用 `VITE_BASE_PATH=/${{ github.event.repository.name }}/` 构建 Vite 静态资源。
+3. 上传 `dist` 并发布到 GitHub Pages。
+
+也可以在 GitHub Actions 页面手动运行 `Deploy to GitHub Pages` 工作流。
+
 ## 玩法
 
 1. 在右侧选择要装填的布丁。
