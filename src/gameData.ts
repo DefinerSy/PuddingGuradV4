@@ -1,5 +1,6 @@
 export type PuddingKind = "caramel" | "cream" | "chocolate";
 export type EnemyKind = "normal" | "ranged" | "elite";
+export type FusionLevel = 2 | 3;
 
 export interface PuddingInfo {
   kind: PuddingKind;
@@ -22,6 +23,25 @@ export interface EnemyInfo {
   attack: string;
   description: string;
 }
+
+export interface FusionRecipe {
+  key: string;
+  level: FusionLevel;
+  ingredients: PuddingKind[];
+  name: string;
+  shortName: string;
+  color: string;
+  accent: string;
+  theme: string;
+  effects: string[];
+}
+
+const PUDDING_ORDER: PuddingKind[] = ["caramel", "cream", "chocolate"];
+
+const byPuddingOrder = (left: PuddingKind, right: PuddingKind) =>
+  PUDDING_ORDER.indexOf(left) - PUDDING_ORDER.indexOf(right);
+
+export const getFusionKey = (ingredients: PuddingKind[]) => [...ingredients].sort(byPuddingOrder).join("+");
 
 export const PUDDINGS: Record<PuddingKind, PuddingInfo> = {
   caramel: {
@@ -58,6 +78,189 @@ export const PUDDINGS: Record<PuddingKind, PuddingInfo> = {
     cooldownLabel: "4 秒 / 护盾",
   },
 };
+
+export const FUSION_RECIPES: Record<string, FusionRecipe> = {
+  "caramel+caramel": {
+    key: "caramel+caramel",
+    level: 2,
+    ingredients: ["caramel", "caramel"],
+    name: "焦糖双管炮",
+    shortName: "双焦糖",
+    color: "#ffb347",
+    accent: "#8f4d16",
+    theme: "纯焦糖火力线",
+    effects: ["更快发射焦糖弹", "子弹小范围溅射", "命中会轻微震退幽灵"],
+  },
+  "caramel+cream": {
+    key: "caramel+cream",
+    level: 2,
+    ingredients: ["caramel", "cream"],
+    name: "焦糖奶油机枪",
+    shortName: "糖霜炮",
+    color: "#ffe39b",
+    accent: "#d27a46",
+    theme: "输出转经济",
+    effects: ["保留焦糖射击", "子弹命中掉落少量金币", "攻击频率略高"],
+  },
+  "caramel+chocolate": {
+    key: "caramel+chocolate",
+    level: 2,
+    ingredients: ["caramel", "chocolate"],
+    name: "熔岩巧克力炮",
+    shortName: "熔岩炮",
+    color: "#c8793b",
+    accent: "#3a1d14",
+    theme: "伤害加控制",
+    effects: ["焦糖弹变成熔岩弹", "命中区域减速", "塔体生命提高"],
+  },
+  "cream+cream": {
+    key: "cream+cream",
+    level: 2,
+    ingredients: ["cream", "cream"],
+    name: "奶油金库",
+    shortName: "金库",
+    color: "#fff0b8",
+    accent: "#f08ac6",
+    theme: "纯奶油经济线",
+    effects: ["产金币更快", "单次金币更多", "合成时立即返还一笔金币"],
+  },
+  "cream+chocolate": {
+    key: "cream+chocolate",
+    level: 2,
+    ingredients: ["cream", "chocolate"],
+    name: "可可奶油银行",
+    shortName: "可可银行",
+    color: "#d7a66d",
+    accent: "#4f2a1f",
+    theme: "经济加防御",
+    effects: ["持续产金币", "周期性叠护盾", "被攻击时更能拖住幽灵"],
+  },
+  "chocolate+chocolate": {
+    key: "chocolate+chocolate",
+    level: 2,
+    ingredients: ["chocolate", "chocolate"],
+    name: "黑巧壁垒",
+    shortName: "黑巧墙",
+    color: "#5c3428",
+    accent: "#170d0a",
+    theme: "纯巧克力防线",
+    effects: ["更高生命与阻挡半径", "护盾上限提高", "附近幽灵轻微减速"],
+  },
+  "caramel+caramel+caramel": {
+    key: "caramel+caramel+caramel",
+    level: 3,
+    ingredients: ["caramel", "caramel", "caramel"],
+    name: "焦糖流星塔",
+    shortName: "流星塔",
+    color: "#ff9f1c",
+    accent: "#6f310f",
+    theme: "纯输出终点",
+    effects: ["高速发射高伤焦糖弹", "大范围溅射", "击中时明显震退敌群"],
+  },
+  "caramel+caramel+cream": {
+    key: "caramel+caramel+cream",
+    level: 3,
+    ingredients: ["caramel", "caramel", "cream"],
+    name: "焦糖奶油加农",
+    shortName: "招财加农",
+    color: "#ffc86b",
+    accent: "#a55725",
+    theme: "主输出副经济",
+    effects: ["强力溅射炮击", "击中敌人额外产金币", "适合清怪后滚雪球"],
+  },
+  "caramel+caramel+chocolate": {
+    key: "caramel+caramel+chocolate",
+    level: 3,
+    ingredients: ["caramel", "caramel", "chocolate"],
+    name: "焦糖熔岩堡",
+    shortName: "熔岩堡",
+    color: "#b9652d",
+    accent: "#25110b",
+    theme: "主输出副控制",
+    effects: ["溅射弹附带减速泥点", "生命值显著提高", "更适合顶住精英幽灵"],
+  },
+  "caramel+cream+cream": {
+    key: "caramel+cream+cream",
+    level: 3,
+    ingredients: ["caramel", "cream", "cream"],
+    name: "糖霜赏金炮",
+    shortName: "赏金炮",
+    color: "#ffe6ad",
+    accent: "#d96b9f",
+    theme: "主经济副输出",
+    effects: ["普通射击也会返金币", "产金币速度很高", "适合早期铺经济"],
+  },
+  "caramel+cream+chocolate": {
+    key: "caramel+cream+chocolate",
+    level: 3,
+    ingredients: ["caramel", "cream", "chocolate"],
+    name: "万圣三拼布丁",
+    shortName: "三拼塔",
+    color: "#caa472",
+    accent: "#5d2d24",
+    theme: "全能终点",
+    effects: ["射击、产钱、护盾全部保留", "命中同时返金币并减速", "阻挡能力均衡"],
+  },
+  "caramel+chocolate+chocolate": {
+    key: "caramel+chocolate+chocolate",
+    level: 3,
+    ingredients: ["caramel", "chocolate", "chocolate"],
+    name: "可可破甲炮",
+    shortName: "破甲炮",
+    color: "#8a4f32",
+    accent: "#1f100c",
+    theme: "主防御副输出",
+    effects: ["生命和护盾很高", "熔岩弹持续减速", "能长期卡住高血量敌人"],
+  },
+  "cream+cream+cream": {
+    key: "cream+cream+cream",
+    level: 3,
+    ingredients: ["cream", "cream", "cream"],
+    name: "奶油皇家金库",
+    shortName: "皇家金库",
+    color: "#fff7cf",
+    accent: "#ef7bbb",
+    theme: "纯经济终点",
+    effects: ["最快金币产出", "合成时大量返金币", "适合后排安全位置"],
+  },
+  "cream+cream+chocolate": {
+    key: "cream+cream+chocolate",
+    level: 3,
+    ingredients: ["cream", "cream", "chocolate"],
+    name: "奶油护金塔",
+    shortName: "护金塔",
+    color: "#e8c487",
+    accent: "#633527",
+    theme: "主经济副防御",
+    effects: ["高金币产出", "护盾上限提高", "被打时比纯金库更稳"],
+  },
+  "cream+chocolate+chocolate": {
+    key: "cream+chocolate+chocolate",
+    level: 3,
+    ingredients: ["cream", "chocolate", "chocolate"],
+    name: "甜心巧克力堡",
+    shortName: "甜心堡",
+    color: "#9a6649",
+    accent: "#27130e",
+    theme: "主防御副经济",
+    effects: ["很强阻挡和护盾", "仍会稳定产金币", "周围敌人会被巧克力香气拖慢"],
+  },
+  "chocolate+chocolate+chocolate": {
+    key: "chocolate+chocolate+chocolate",
+    level: 3,
+    ingredients: ["chocolate", "chocolate", "chocolate"],
+    name: "巧克力城墙",
+    shortName: "城墙",
+    color: "#3a2119",
+    accent: "#090504",
+    theme: "纯防御终点",
+    effects: ["最高生命与阻挡半径", "最高护盾上限", "持续减速附近幽灵"],
+  },
+};
+
+export const FUSION_TREE = Object.values(FUSION_RECIPES);
+
+export const getFusionRecipe = (ingredients: PuddingKind[]) => FUSION_RECIPES[getFusionKey(ingredients)];
 
 export const ENEMIES: Record<EnemyKind, EnemyInfo> = {
   normal: {

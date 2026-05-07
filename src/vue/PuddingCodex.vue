@@ -1,9 +1,10 @@
 <script setup lang="ts">
-import type { EnemyInfo, PuddingInfo } from "../gameData";
+import type { EnemyInfo, FusionRecipe, PuddingInfo } from "../gameData";
 
 defineProps<{
   puddings: PuddingInfo[];
   enemies: EnemyInfo[];
+  fusionRecipes: FusionRecipe[];
 }>();
 </script>
 
@@ -25,6 +26,31 @@ defineProps<{
           </header>
           <p><b>地面:</b> {{ pudding.groundSkill }}</p>
           <p><b>命中:</b> {{ pudding.projectileSkill }}</p>
+        </div>
+      </article>
+    </div>
+
+    <div class="codex-block">
+      <h3>合成进化树</h3>
+      <p class="codex-note">布丁落在已有布丁塔附近会合成，最多叠 3 个。配方按布丁组成决定，不受放入顺序影响。</p>
+      <article v-for="recipe in fusionRecipes" :key="recipe.key" class="codex-item fusion">
+        <div class="codex-orb" :style="{ background: recipe.color, boxShadow: `0 0 18px ${recipe.color}` }" />
+        <div>
+          <header>
+            <strong>{{ recipe.name }}</strong>
+            <span>{{ recipe.level }} 合成</span>
+          </header>
+          <small>{{ recipe.theme }}</small>
+          <div class="ingredient-row" aria-label="合成材料">
+            <span
+              v-for="(kind, index) in recipe.ingredients"
+              :key="`${recipe.key}-${index}`"
+              :style="{ background: puddings.find((pudding) => pudding.kind === kind)?.color }"
+            />
+          </div>
+          <ul>
+            <li v-for="effect in recipe.effects" :key="effect">{{ effect }}</li>
+          </ul>
         </div>
       </article>
     </div>

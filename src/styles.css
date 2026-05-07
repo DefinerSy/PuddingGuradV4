@@ -338,8 +338,36 @@ button {
   line-height: 1.45;
 }
 
+.codex-note {
+  margin: 0;
+  color: rgba(255, 248, 232, 0.68);
+  font-size: 0.82rem;
+  line-height: 1.45;
+}
+
 .codex-item small {
   color: rgba(255, 248, 232, 0.58);
+}
+
+.codex-item.fusion ul {
+  margin: 7px 0 0;
+  padding-left: 18px;
+  color: rgba(255, 248, 232, 0.7);
+  font-size: 0.78rem;
+  line-height: 1.45;
+}
+
+.ingredient-row {
+  display: flex;
+  gap: 5px;
+  margin-top: 7px;
+}
+
+.ingredient-row span {
+  width: 16px;
+  height: 13px;
+  border: 1px solid rgba(255, 255, 255, 0.38);
+  border-radius: 50%;
 }
 
 .codex-orb {

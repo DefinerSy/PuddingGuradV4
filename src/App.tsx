@@ -1,5 +1,11 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { ENEMIES, PUDDINGS, type EnemyKind, type PuddingKind } from "./gameData";
+import {
+  ENEMIES,
+  PUDDINGS,
+  getFusionRecipe,
+  type EnemyKind,
+  type PuddingKind,
+} from "./gameData";
 import VueCodexHost from "./components/VueCodexHost";
 
 const WIDTH = 960;
@@ -9,6 +15,8 @@ const GRAVITY = 820;
 const SHOT_GRAVITY = 620;
 const KING = { x: 74, y: 350, width: 132, height: 94, maxHp: 120 };
 const CANNON = { x: 152, y: 312 };
+const MAX_FUSION_LEVEL = 3;
+const FUSION_DISTANCE = 58;
 
 interface Projectile {
   id: number;
@@ -24,11 +32,14 @@ interface Projectile {
 interface Tower {
   id: number;
   kind: PuddingKind;
+  ingredients: PuddingKind[];
   x: number;
   y: number;
   hp: number;
   maxHp: number;
-  timer: number;
+  attackTimer: number;
+  economyTimer: number;
+  shieldTimer: number;
   shield: number;
 }
 
@@ -53,6 +64,10 @@ interface TowerBullet {
   vy: number;
   damage: number;
   targetId: number;
+  splashRadius: number;
+  slowSeconds: number;
+  knockback: number;
+  goldOnHit: number;
 }
 
 interface EnemyShot {
@@ -118,15 +133,148 @@ interface GameSnapshot {
   enemyCount: number;
 }
 
-const towerTimers: Record<PuddingKind, number> = {
-  caramel: 1.35,
-  cream: 3,
-  chocolate: 4,
-};
+interface IngredientCounts {
+  caramel: number;
+  cream: number;
+  chocolate: number;
+}
+
+interface TowerStats {
+  maxHp: number;
+  blockRadius: number;
+  attackRange: number;
+  attackCooldown: number;
+  bulletDamage: number;
+  splashRadius: number;
+  slowSeconds: number;
+  knockback: number;
+  goldOnHit: number;
+  goldInterval: number;
+  goldAmount: number;
+  shieldInterval: number;
+  shieldCap: number;
+  auraSlowRadius: number;
+  auraSlowFactor: number;
+}
 
 const clamp = (value: number, min: number, max: number) => Math.min(max, Math.max(min, value));
 
 const distance = (ax: number, ay: number, bx: number, by: number) => Math.hypot(ax - bx, ay - by);
+
+const countIngredients = (ingredients: PuddingKind[]): IngredientCounts =>
+  ingredients.reduce<IngredientCounts>(
+    (counts, kind) => ({
+      ...counts,
+      [kind]: counts[kind] + 1,
+    }),
+    { caramel: 0, cream: 0, chocolate: 0 },
+  );
+
+const getTowerStats = (ingredients: PuddingKind[]): TowerStats => {
+  const counts = countIngredients(ingredients);
+  const level = ingredients.length;
+
+  if (level === 1) {
+    if (ingredients[0] === "caramel") {
+      return {
+        maxHp: 62,
+        blockRadius: 28,
+        attackRange: 285,
+        attackCooldown: 1.35,
+        bulletDamage: 18,
+        splashRadius: 0,
+        slowSeconds: 0,
+        knockback: 0,
+        goldOnHit: 0,
+        goldInterval: 0,
+        goldAmount: 0,
+        shieldInterval: 0,
+        shieldCap: 0,
+        auraSlowRadius: 0,
+        auraSlowFactor: 1,
+      };
+    }
+
+    if (ingredients[0] === "cream") {
+      return {
+        maxHp: 62,
+        blockRadius: 28,
+        attackRange: 0,
+        attackCooldown: 0,
+        bulletDamage: 0,
+        splashRadius: 0,
+        slowSeconds: 0,
+        knockback: 0,
+        goldOnHit: 0,
+        goldInterval: 3,
+        goldAmount: 12,
+        shieldInterval: 0,
+        shieldCap: 0,
+        auraSlowRadius: 0,
+        auraSlowFactor: 1,
+      };
+    }
+
+    return {
+      maxHp: 86,
+      blockRadius: 34,
+      attackRange: 0,
+      attackCooldown: 0,
+      bulletDamage: 0,
+      splashRadius: 0,
+      slowSeconds: 0,
+      knockback: 0,
+      goldOnHit: 0,
+      goldInterval: 0,
+      goldAmount: 0,
+      shieldInterval: 4,
+      shieldCap: 3,
+      auraSlowRadius: 0,
+      auraSlowFactor: 1,
+    };
+  }
+
+  const hasCaramel = counts.caramel > 0;
+  const hasCream = counts.cream > 0;
+  const hasChocolate = counts.chocolate > 0;
+
+  return {
+    maxHp:
+      54 +
+      level * 18 +
+      counts.caramel * 8 +
+      counts.cream * 4 +
+      counts.chocolate * 34 +
+      (counts.chocolate === level ? 25 : 0),
+    blockRadius: 28 + level * 7 + counts.chocolate * 6,
+    attackRange: hasCaramel ? 260 + counts.caramel * 40 + level * 15 : 0,
+    attackCooldown: hasCaramel ? clamp(1.52 - counts.caramel * 0.25 - counts.cream * 0.1, 0.68, 1.5) : 0,
+    bulletDamage: hasCaramel ? 12 + counts.caramel * 12 + counts.chocolate * 5 + level * 3 : 0,
+    splashRadius: counts.caramel >= 2 ? 46 + level * 18 : hasCaramel && hasChocolate ? 36 + level * 12 : 0,
+    slowSeconds: hasCaramel && hasChocolate ? 1.8 + counts.chocolate * 0.8 : 0,
+    knockback: counts.caramel >= 2 ? 18 + counts.caramel * 12 : 0,
+    goldOnHit: hasCaramel && hasCream ? 2 + counts.cream * 3 : 0,
+    goldInterval: hasCream ? clamp(3.15 - counts.cream * 0.48 - level * 0.12, 1.35, 3.2) : 0,
+    goldAmount: hasCream ? 7 + counts.cream * 6 + level * 2 : 0,
+    shieldInterval: hasChocolate ? clamp(4.05 - counts.chocolate * 0.55 - level * 0.12, 1.8, 4.05) : 0,
+    shieldCap: hasChocolate ? 2 + counts.chocolate + Math.floor(level / 2) : 0,
+    auraSlowRadius: counts.chocolate >= 2 && !hasCaramel ? 96 + level * 20 : 0,
+    auraSlowFactor: counts.chocolate >= 2 && !hasCaramel ? clamp(0.72 - level * 0.05, 0.55, 0.72) : 1,
+  };
+};
+
+const getTowerRecipe = (tower: Tower) => getFusionRecipe(tower.ingredients);
+
+const getTowerLabel = (tower: Tower) => getTowerRecipe(tower)?.shortName ?? PUDDINGS[tower.ingredients[0]].shortName;
+
+const getTowerColors = (tower: Tower) => {
+  const recipe = getTowerRecipe(tower);
+
+  return {
+    color: recipe?.color ?? PUDDINGS[tower.ingredients[0]].color,
+    accent: recipe?.accent ?? PUDDINGS[tower.ingredients[0]].accent,
+  };
+};
 
 const createGame = (): GameModel => ({
   gold: 88,
@@ -229,22 +377,70 @@ const damageTower = (game: GameModel, tower: Tower, amount: number) => {
   addText(game, tower.x, tower.y - 34, `-${Math.round(amount)}`, "#ff8fab");
 };
 
-const addTower = (game: GameModel, projectile: Projectile) => {
-  const x = clamp(projectile.x, KING.x + KING.width + 42, WIDTH - 70);
-  const kind = projectile.kind;
-  const hp = kind === "chocolate" ? 86 : 62;
+const createTower = (game: GameModel, x: number, kind: PuddingKind) => {
+  const ingredients = [kind];
+  const stats = getTowerStats(ingredients);
 
   game.towers.push({
     id: game.nextId++,
     kind,
+    ingredients,
     x,
     y: GROUND_Y - 23,
-    hp,
-    maxHp: hp,
-    timer: 0.45,
+    hp: stats.maxHp,
+    maxHp: stats.maxHp,
+    attackTimer: 0.45,
+    economyTimer: stats.goldInterval || 0.45,
+    shieldTimer: stats.shieldInterval || 0.45,
     shield: kind === "chocolate" ? 1 : 0,
   });
   addText(game, x, GROUND_Y - 60, `${PUDDINGS[kind].shortName}落地!`, PUDDINGS[kind].color);
+};
+
+const fuseTower = (game: GameModel, tower: Tower, kind: PuddingKind) => {
+  const oldMaxHp = tower.maxHp;
+  tower.ingredients = [...tower.ingredients, kind];
+  const stats = getTowerStats(tower.ingredients);
+  const recipe = getTowerRecipe(tower);
+  tower.maxHp = stats.maxHp;
+  tower.hp = Math.min(stats.maxHp, tower.hp + Math.max(30, stats.maxHp - oldMaxHp + 18));
+  tower.attackTimer = Math.min(tower.attackTimer, 0.35);
+  tower.economyTimer = Math.min(tower.economyTimer || stats.goldInterval || 0.35, 0.55);
+  tower.shieldTimer = Math.min(tower.shieldTimer || stats.shieldInterval || 0.35, 0.55);
+  tower.shield = Math.min(stats.shieldCap, tower.shield + (kind === "chocolate" ? 1 : 0));
+
+  if (kind === "cream") {
+    const bonus = 6 + countIngredients(tower.ingredients).cream * 4;
+    game.gold += bonus;
+    addText(game, tower.x, tower.y - 76, `合成返还 +${bonus}`, "#ffe6a7");
+  }
+
+  addText(game, tower.x, tower.y - 52, `${recipe?.shortName ?? "布丁塔"}合成!`, recipe?.color ?? PUDDINGS[kind].color);
+};
+
+const addTower = (game: GameModel, projectile: Projectile) => {
+  const x = clamp(projectile.x, KING.x + KING.width + 42, WIDTH - 70);
+  const kind = projectile.kind;
+  const fusableTower = game.towers
+    .filter((tower) => tower.ingredients.length < MAX_FUSION_LEVEL)
+    .filter((tower) => Math.abs(tower.x - x) <= FUSION_DISTANCE)
+    .sort((left, right) => Math.abs(left.x - x) - Math.abs(right.x - x))[0];
+
+  if (fusableTower) {
+    fuseTower(game, fusableTower, kind);
+    return;
+  }
+
+  const fullTower = game.towers.find(
+    (tower) => tower.ingredients.length >= MAX_FUSION_LEVEL && Math.abs(tower.x - x) <= FUSION_DISTANCE,
+  );
+
+  if (fullTower) {
+    addText(game, fullTower.x, fullTower.y - 56, "已经三合成满级!", "#ffc2d1");
+    return;
+  }
+
+  createTower(game, x, kind);
 };
 
 const applyProjectileSkill = (game: GameModel, projectile: Projectile, hitEnemy: Enemy) => {
@@ -291,7 +487,17 @@ const applyProjectileSkill = (game: GameModel, projectile: Projectile, hitEnemy:
 
 const getEnemySlowFactor = (game: GameModel, enemy: Enemy) => {
   const inSlowZone = game.slowZones.some((zone) => distance(zone.x, zone.y, enemy.x, enemy.y) <= zone.radius);
-  return inSlowZone ? 0.42 : 1;
+  const towerAuraFactor = game.towers.reduce((factor, tower) => {
+    const stats = getTowerStats(tower.ingredients);
+
+    if (stats.auraSlowRadius > 0 && distance(tower.x, tower.y, enemy.x, enemy.y) <= stats.auraSlowRadius) {
+      return Math.min(factor, stats.auraSlowFactor);
+    }
+
+    return factor;
+  }, 1);
+
+  return Math.min(inSlowZone ? 0.42 : 1, towerAuraFactor);
 };
 
 const findNearestTower = (game: GameModel, x: number, maxDistance: number) => {
@@ -303,6 +509,23 @@ const findNearestTower = (game: GameModel, x: number, maxDistance: number) => {
     if (current < best) {
       target = tower;
       best = current;
+    }
+  });
+
+  return target;
+};
+
+const findBlockingTower = (game: GameModel, enemy: Enemy) => {
+  let target: Tower | undefined;
+  let bestX = -Infinity;
+
+  game.towers.forEach((tower) => {
+    const stats = getTowerStats(tower.ingredients);
+    const contactDistance = stats.blockRadius + enemy.radius;
+
+    if (enemy.x >= tower.x && enemy.x - tower.x <= contactDistance + 3 && tower.x > bestX) {
+      target = tower;
+      bestX = tower.x;
     }
   });
 
@@ -384,11 +607,14 @@ const updateGame = (game: GameModel, charge: ChargeState, dt: number) => {
   game.slowZones = game.slowZones.filter((zone) => zone.ttl > 0);
 
   game.towers.forEach((tower) => {
-    tower.timer -= dt;
+    const stats = getTowerStats(tower.ingredients);
+    tower.attackTimer -= dt;
+    tower.economyTimer -= dt;
+    tower.shieldTimer -= dt;
 
-    if (tower.kind === "caramel" && tower.timer <= 0) {
+    if (stats.attackCooldown > 0 && tower.attackTimer <= 0) {
       const target = game.enemies
-        .filter((enemy) => distance(tower.x, tower.y, enemy.x, enemy.y) <= 285)
+        .filter((enemy) => distance(tower.x, tower.y, enemy.x, enemy.y) <= stats.attackRange)
         .sort((a, b) => a.x - b.x)[0];
 
       if (target) {
@@ -401,27 +627,36 @@ const updateGame = (game: GameModel, charge: ChargeState, dt: number) => {
           y: tower.y - 18,
           vx: (dx / length) * 430,
           vy: (dy / length) * 430,
-          damage: 18,
+          damage: stats.bulletDamage,
           targetId: target.id,
+          splashRadius: stats.splashRadius,
+          slowSeconds: stats.slowSeconds,
+          knockback: stats.knockback,
+          goldOnHit: stats.goldOnHit,
         });
-        tower.timer = towerTimers.caramel;
+        tower.attackTimer = stats.attackCooldown;
       } else {
-        tower.timer = 0.18;
+        tower.attackTimer = 0.18;
       }
     }
 
-    if (tower.kind === "cream" && tower.timer <= 0) {
-      game.gold += 12;
-      addText(game, tower.x, tower.y - 34, "+12 金币", "#ffe6a7");
-      tower.timer = towerTimers.cream;
+    if (stats.goldInterval > 0 && tower.economyTimer <= 0) {
+      game.gold += stats.goldAmount;
+      addText(game, tower.x, tower.y - 34, `+${stats.goldAmount} 金币`, "#ffe6a7");
+
+      if (countIngredients(tower.ingredients).chocolate > 0) {
+        tower.hp = Math.min(tower.maxHp, tower.hp + 5);
+      }
+
+      tower.economyTimer = stats.goldInterval;
     }
 
-    if (tower.kind === "chocolate" && tower.timer <= 0) {
-      if (tower.shield < 3) {
+    if (stats.shieldInterval > 0 && tower.shieldTimer <= 0) {
+      if (tower.shield < stats.shieldCap) {
         tower.shield += 1;
-        addText(game, tower.x, tower.y - 38, `护盾 ${tower.shield}/3`, "#8de9ff");
+        addText(game, tower.x, tower.y - 38, `护盾 ${tower.shield}/${stats.shieldCap}`, "#8de9ff");
       }
-      tower.timer = towerTimers.chocolate;
+      tower.shieldTimer = stats.shieldInterval;
     }
   });
 
@@ -440,6 +675,33 @@ const updateGame = (game: GameModel, charge: ChargeState, dt: number) => {
 
     if (distance(bullet.x, bullet.y, target.x, target.y) <= target.radius + 8) {
       damageEnemy(game, target, bullet.damage);
+
+      if (bullet.splashRadius > 0) {
+        game.enemies.forEach((enemy) => {
+          if (enemy.id !== target.id && distance(target.x, target.y, enemy.x, enemy.y) <= bullet.splashRadius + enemy.radius) {
+            damageEnemy(game, enemy, bullet.damage * 0.45);
+          }
+        });
+      }
+
+      if (bullet.slowSeconds > 0) {
+        game.slowZones.push({
+          id: game.nextId++,
+          x: target.x,
+          y: GROUND_Y - 8,
+          radius: 72 + bullet.slowSeconds * 10,
+          ttl: bullet.slowSeconds,
+        });
+      }
+
+      if (bullet.knockback > 0) {
+        target.x += bullet.knockback;
+      }
+
+      if (bullet.goldOnHit > 0) {
+        game.gold += bullet.goldOnHit;
+        addText(game, target.x, target.y - 46, `+${bullet.goldOnHit}`, "#ffe6a7");
+      }
       return;
     }
 
@@ -451,18 +713,23 @@ const updateGame = (game: GameModel, charge: ChargeState, dt: number) => {
 
   game.enemies.forEach((enemy) => {
     enemy.attackTimer -= dt;
+    const blockingTower = findBlockingTower(game, enemy);
+
+    if (blockingTower) {
+      const stats = getTowerStats(blockingTower.ingredients);
+      enemy.x = blockingTower.x + stats.blockRadius + enemy.radius;
+
+      if (enemy.attackTimer <= 0) {
+        damageTower(game, blockingTower, enemy.damage);
+        enemy.attackTimer = enemy.kind === "elite" ? 0.9 : enemy.kind === "ranged" ? 1.45 : 1.15;
+      }
+
+      return;
+    }
 
     if (enemy.kind === "ranged" && enemy.x < WIDTH - 135 && enemy.attackTimer <= 0) {
       spitAtTarget(game, enemy);
       enemy.attackTimer = 2.75;
-    }
-
-    if (enemy.kind !== "ranged") {
-      const towerTarget = findNearestTower(game, enemy.x, 30);
-      if (towerTarget && enemy.attackTimer <= 0) {
-        damageTower(game, towerTarget, enemy.damage);
-        enemy.attackTimer = enemy.kind === "elite" ? 0.9 : 1.15;
-      }
     }
 
     enemy.x -= enemy.speed * getEnemySlowFactor(game, enemy) * dt;
@@ -796,18 +1063,30 @@ const drawEnemy = (ctx: CanvasRenderingContext2D, enemy: Enemy, slowed: boolean)
 };
 
 const drawTower = (ctx: CanvasRenderingContext2D, tower: Tower) => {
-  const info = PUDDINGS[tower.kind];
-  drawPuddingBlob(ctx, tower.x, tower.y, 48, 42, info.color, info.accent);
+  const stats = getTowerStats(tower.ingredients);
+  const colors = getTowerColors(tower);
+  const level = tower.ingredients.length;
+  const width = 44 + level * 6;
+  const height = 38 + level * 5;
+
+  drawPuddingBlob(ctx, tower.x, tower.y, width, height, colors.color, colors.accent);
   ctx.fillStyle = "#251634";
   ctx.beginPath();
   ctx.arc(tower.x - 9, tower.y - 4, 3, 0, Math.PI * 2);
   ctx.arc(tower.x + 9, tower.y - 4, 3, 0, Math.PI * 2);
   ctx.fill();
 
-  if (tower.kind === "caramel") {
+  if (stats.attackRange > 0) {
     ctx.strokeStyle = "rgba(255, 209, 102, 0.2)";
     ctx.beginPath();
-    ctx.arc(tower.x, tower.y, 285, 0, Math.PI * 2);
+    ctx.arc(tower.x, tower.y, stats.attackRange, 0, Math.PI * 2);
+    ctx.stroke();
+  }
+
+  if (stats.auraSlowRadius > 0) {
+    ctx.strokeStyle = "rgba(141, 233, 255, 0.2)";
+    ctx.beginPath();
+    ctx.arc(tower.x, tower.y, stats.auraSlowRadius, 0, Math.PI * 2);
     ctx.stroke();
   }
 
@@ -819,10 +1098,27 @@ const drawTower = (ctx: CanvasRenderingContext2D, tower: Tower) => {
     ctx.stroke();
   }
 
+  ctx.strokeStyle = "rgba(255, 255, 255, 0.14)";
+  ctx.beginPath();
+  ctx.ellipse(tower.x, tower.y + 16, stats.blockRadius, 10, 0, 0, Math.PI * 2);
+  ctx.stroke();
+
+  ctx.font = "700 10px sans-serif";
+  ctx.textAlign = "center";
+  ctx.fillStyle = "#fff8e8";
+  ctx.fillText(getTowerLabel(tower), tower.x, tower.y - height / 2 - 8);
+
+  tower.ingredients.forEach((kind, index) => {
+    ctx.fillStyle = PUDDINGS[kind].color;
+    ctx.beginPath();
+    ctx.arc(tower.x - (tower.ingredients.length - 1) * 6 + index * 12, tower.y + height / 2 + 12, 4, 0, Math.PI * 2);
+    ctx.fill();
+  });
+
   ctx.fillStyle = "rgba(0,0,0,0.45)";
-  ctx.fillRect(tower.x - 24, tower.y + 25, 48, 5);
+  ctx.fillRect(tower.x - 24, tower.y + 30, 48, 5);
   ctx.fillStyle = "#8df7a4";
-  ctx.fillRect(tower.x - 24, tower.y + 25, 48 * (tower.hp / tower.maxHp), 5);
+  ctx.fillRect(tower.x - 24, tower.y + 30, 48 * (tower.hp / tower.maxHp), 5);
 };
 
 const drawGame = (canvas: HTMLCanvasElement, game: GameModel, charge: ChargeState) => {
@@ -997,7 +1293,7 @@ export default function App() {
             />
           </div>
           <div className="quick-tip">
-            <strong>玩法:</strong> 先选择布丁，按住战场或发射按钮蓄力，松开后抛射。砸中幽灵触发子弹技能，落在国王右侧地面会部署为防御布丁。
+            <strong>玩法:</strong> 先选择布丁，按住战场或发射按钮蓄力，松开后抛射。落在已有布丁塔附近会自动合成，最多三合成；布丁塔会挡住幽灵并承受攻击。
           </div>
         </section>
 
@@ -1067,7 +1363,7 @@ export default function App() {
               {snapshot.isCharging ? "松开发射!" : selectedIsAffordable ? "按住蓄力发射" : "金币不足"}
             </button>
             <p>
-              长按越久，布丁飞得越远、弧线越高。焦糖适合清怪，奶油适合补经济，巧克力适合拖慢精英幽灵。
+              长按越久，布丁飞得越远、弧线越高。焦糖偏输出，奶油偏经济，巧克力偏防御；把它们叠在一起会进化出混合能力。
             </p>
             <button type="button" className="restart-button" onClick={restart}>
               {snapshot.isGameOver ? "重新开始" : "重置本局"}
