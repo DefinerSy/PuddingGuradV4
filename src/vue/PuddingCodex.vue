@@ -41,6 +41,9 @@ defineProps<{
             <span>{{ recipe.level }} 合成</span>
           </header>
           <small>{{ recipe.theme }}</small>
+          <div v-if="recipe.skills?.length" class="skill-row" aria-label="技能类型">
+            <span v-for="skill in recipe.skills" :key="`${recipe.key}-${skill}`">{{ skill }}</span>
+          </div>
           <div class="ingredient-row" aria-label="合成材料">
             <span
               v-for="(kind, index) in recipe.ingredients"
@@ -51,6 +54,7 @@ defineProps<{
           <ul>
             <li v-for="effect in recipe.effects" :key="effect">{{ effect }}</li>
           </ul>
+          <p v-if="recipe.counters?.length" class="counter-line"><b>克制:</b> {{ recipe.counters.join(" / ") }}</p>
         </div>
       </article>
     </div>
@@ -65,6 +69,7 @@ defineProps<{
             <span>{{ enemy.attack }}</span>
           </header>
           <p>{{ enemy.description }}</p>
+          <p v-if="enemy.counterHint" class="counter-line"><b>对策:</b> {{ enemy.counterHint }}</p>
           <small>生命 {{ enemy.hp }} / 速度 {{ enemy.speed }}</small>
         </div>
       </article>

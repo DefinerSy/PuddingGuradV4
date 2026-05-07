@@ -357,6 +357,26 @@ button {
   line-height: 1.45;
 }
 
+.counter-line {
+  color: rgba(141, 233, 255, 0.78) !important;
+}
+
+.skill-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+  margin-top: 7px;
+}
+
+.skill-row span {
+  border: 1px solid rgba(141, 233, 255, 0.32);
+  border-radius: 999px;
+  padding: 2px 7px;
+  color: #bdf4ff;
+  background: rgba(141, 233, 255, 0.08);
+  font-size: 0.72rem;
+}
+
 .ingredient-row {
   display: flex;
   gap: 5px;

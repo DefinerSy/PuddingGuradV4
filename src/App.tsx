@@ -71,6 +71,7 @@ interface TowerBullet {
   slowSeconds: number;
   knockback: number;
   goldOnHit: number;
+  shieldBreak: number;
 }
 
 interface EnemyShot {
@@ -160,6 +161,9 @@ interface TowerStats {
   shieldCap: number;
   auraSlowRadius: number;
   auraSlowFactor: number;
+  antiAir: boolean;
+  shieldBreak: number;
+  demolitionGuard: number;
 }
 
 const clamp = (value: number, min: number, max: number) => Math.min(max, Math.max(min, value));
@@ -233,6 +237,9 @@ const getTowerStats = (ingredients: PuddingKind[]): TowerStats => {
         shieldCap: 0,
         auraSlowRadius: 0,
         auraSlowFactor: 1,
+        antiAir: false,
+        shieldBreak: 1,
+        demolitionGuard: 0,
       };
     }
 
@@ -253,6 +260,9 @@ const getTowerStats = (ingredients: PuddingKind[]): TowerStats => {
         shieldCap: 0,
         auraSlowRadius: 0,
         auraSlowFactor: 1,
+        antiAir: false,
+        shieldBreak: 1,
+        demolitionGuard: 0,
       };
     }
 
@@ -272,12 +282,17 @@ const getTowerStats = (ingredients: PuddingKind[]): TowerStats => {
       shieldCap: 3,
       auraSlowRadius: 0,
       auraSlowFactor: 1,
+      antiAir: false,
+      shieldBreak: 1,
+      demolitionGuard: 0.16,
     };
   }
 
   const hasCaramel = counts.caramel > 0;
   const hasCream = counts.cream > 0;
   const hasChocolate = counts.chocolate > 0;
+  const hasAirRecipe = hasCaramel && hasCream;
+  const hasBreakerRecipe = hasCaramel && hasChocolate;
 
   return {
     maxHp:
@@ -301,6 +316,9 @@ const getTowerStats = (ingredients: PuddingKind[]): TowerStats => {
     shieldCap: hasChocolate ? 2 + counts.chocolate + Math.floor(level / 2) : 0,
     auraSlowRadius: counts.chocolate >= 2 && !hasCaramel ? 96 + level * 20 : 0,
     auraSlowFactor: counts.chocolate >= 2 && !hasCaramel ? clamp(0.72 - level * 0.05, 0.55, 0.72) : 1,
+    antiAir: hasAirRecipe || counts.caramel >= 3,
+    shieldBreak: hasBreakerRecipe ? 1.85 + counts.chocolate * 0.35 + (level === 3 ? 0.25 : 0) : 1,
+    demolitionGuard: hasChocolate ? clamp(0.08 + counts.chocolate * 0.12 + (counts.chocolate === level ? 0.12 : 0), 0, 0.48) : 0,
   };
 };
 
@@ -554,14 +572,14 @@ const spawnEnemy = (game: GameModel) => {
   pushEnemy(game, kind, hpScale);
 };
 
-const damageEnemy = (game: GameModel, enemy: Enemy, amount: number) => {
+const damageEnemy = (game: GameModel, enemy: Enemy, amount: number, shieldBreak = 1) => {
   let remainingDamage = amount;
 
   if (enemy.shield > 0) {
-    const shieldDamage = Math.min(enemy.shield, remainingDamage);
+    const shieldDamage = Math.min(enemy.shield, remainingDamage * shieldBreak);
     enemy.shield -= shieldDamage;
-    remainingDamage -= shieldDamage;
-    addText(game, enemy.x, enemy.y - 42, `盾 -${Math.round(shieldDamage)}`, "#8de9ff");
+    remainingDamage -= shieldDamage / shieldBreak;
+    addText(game, enemy.x, enemy.y - 42, `${shieldBreak > 1 ? "破盾" : "盾"} -${Math.round(shieldDamage)}`, "#8de9ff");
   }
 
   if (remainingDamage <= 0) {
@@ -666,7 +684,7 @@ const applyProjectileSkill = (game: GameModel, projectile: Projectile, hitEnemy:
     const damage = 42 + projectile.power * 24;
     game.enemies.forEach((enemy) => {
       if (distance(projectile.x, projectile.y, enemy.x, enemy.y) <= radius + enemy.radius) {
-        damageEnemy(game, enemy, damage);
+        damageEnemy(game, enemy, damage, 1.15);
         enemy.x += 38 + projectile.power * 58;
       }
     });
@@ -696,7 +714,7 @@ const applyProjectileSkill = (game: GameModel, projectile: Projectile, hitEnemy:
   });
   game.enemies.forEach((enemy) => {
     if (distance(hitEnemy.x, GROUND_Y - 8, enemy.x, enemy.y) <= 128 + enemy.radius) {
-      damageEnemy(game, enemy, 10);
+      damageEnemy(game, enemy, 10, 1.5);
     }
   });
   addText(game, hitEnemy.x, GROUND_Y - 46, "巧克力泥潭!", "#c08457");
@@ -836,7 +854,7 @@ const updateGame = (game: GameModel, charge: ChargeState, dt: number) => {
 
     if (stats.attackCooldown > 0 && tower.attackTimer <= 0) {
       const target = game.enemies
-        .filter((enemy) => distance(tower.x, tower.y, enemy.x, enemy.y) <= stats.attackRange)
+        .filter((enemy) => (!isFlyingEnemy(enemy) || stats.antiAir) && distance(tower.x, tower.y, enemy.x, enemy.y) <= stats.attackRange)
         .sort((a, b) => a.x - b.x)[0];
 
       if (target) {
@@ -855,6 +873,7 @@ const updateGame = (game: GameModel, charge: ChargeState, dt: number) => {
           slowSeconds: stats.slowSeconds,
           knockback: stats.knockback,
           goldOnHit: stats.goldOnHit,
+          shieldBreak: stats.shieldBreak,
         });
         tower.attackTimer = stats.attackCooldown;
       } else {
@@ -896,12 +915,12 @@ const updateGame = (game: GameModel, charge: ChargeState, dt: number) => {
     }
 
     if (distance(bullet.x, bullet.y, target.x, target.y) <= target.radius + 8) {
-      damageEnemy(game, target, bullet.damage);
+      damageEnemy(game, target, bullet.damage, bullet.shieldBreak);
 
       if (bullet.splashRadius > 0) {
         game.enemies.forEach((enemy) => {
           if (enemy.id !== target.id && distance(target.x, target.y, enemy.x, enemy.y) <= bullet.splashRadius + enemy.radius) {
-            damageEnemy(game, enemy, bullet.damage * 0.45);
+            damageEnemy(game, enemy, bullet.damage * 0.45, Math.max(1, bullet.shieldBreak * 0.72));
           }
         });
       }
@@ -942,11 +961,17 @@ const updateGame = (game: GameModel, charge: ChargeState, dt: number) => {
       enemy.x = blockingTower.x + stats.blockRadius + enemy.radius;
 
       if (enemy.attackTimer <= 0) {
-        damageTower(game, blockingTower, getEnemyTowerDamage(enemy));
+        damageTower(game, blockingTower, getEnemyTowerDamage(enemy) * (1 - stats.demolitionGuard));
 
         if (enemy.kind === "demolisher") {
           blockingTower.shield = Math.max(0, blockingTower.shield - 1);
-          addText(game, blockingTower.x, blockingTower.y - 58, "拆迁重锤!", "#f4a261");
+          addText(
+            game,
+            blockingTower.x,
+            blockingTower.y - 58,
+            stats.demolitionGuard > 0 ? "壁垒抗拆!" : "拆迁重锤!",
+            stats.demolitionGuard > 0 ? "#8de9ff" : "#f4a261",
+          );
         }
 
         enemy.attackTimer = getEnemyAttackCooldown(enemy.kind);
