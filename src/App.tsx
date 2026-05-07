@@ -106,6 +106,7 @@ interface GameModel {
   wave: number;
   score: number;
   selected: PuddingKind;
+  puddingCooldowns: Record<PuddingKind, number>;
   time: number;
   spawnTimer: number;
   projectiles: Projectile[];
@@ -137,6 +138,9 @@ interface GameSnapshot {
   isGameOver: boolean;
   towerCount: number;
   enemyCount: number;
+  selectedCooldown: number;
+  selectedCooldownRatio: number;
+  cooldowns: Record<PuddingKind, number>;
 }
 
 interface IngredientCounts {
@@ -169,6 +173,12 @@ interface TowerStats {
 const clamp = (value: number, min: number, max: number) => Math.min(max, Math.max(min, value));
 
 const distance = (ax: number, ay: number, bx: number, by: number) => Math.hypot(ax - bx, ay - by);
+
+const createPuddingCooldowns = (): Record<PuddingKind, number> => ({
+  caramel: 0,
+  cream: 0,
+  chocolate: 0,
+});
 
 const getDefaultAimTarget = () => ({ x: 620, y: GROUND_Y - 16 });
 
@@ -341,6 +351,7 @@ const createGame = (): GameModel => ({
   wave: 1,
   score: 0,
   selected: "caramel",
+  puddingCooldowns: createPuddingCooldowns(),
   time: 0,
   spawnTimer: 1.2,
   projectiles: [],
@@ -366,18 +377,26 @@ const addText = (game: GameModel, x: number, y: number, text: string, color = "#
   });
 };
 
-const makeSnapshot = (game: GameModel, charge: ChargeState): GameSnapshot => ({
-  gold: Math.floor(game.gold),
-  kingHp: Math.max(0, Math.ceil(game.kingHp)),
-  wave: game.wave,
-  score: game.score,
-  selected: game.selected,
-  isCharging: charge.active,
-  chargeRatio: getChargeRatio(charge),
-  isGameOver: game.isGameOver,
-  towerCount: game.towers.length,
-  enemyCount: game.enemies.length,
-});
+const makeSnapshot = (game: GameModel, charge: ChargeState): GameSnapshot => {
+  const selectedCooldown = game.puddingCooldowns[game.selected];
+  const selectedCooldownMax = PUDDINGS[game.selected].cannonCooldown;
+
+  return {
+    gold: Math.floor(game.gold),
+    kingHp: Math.max(0, Math.ceil(game.kingHp)),
+    wave: game.wave,
+    score: game.score,
+    selected: game.selected,
+    isCharging: charge.active,
+    chargeRatio: getChargeRatio(charge),
+    isGameOver: game.isGameOver,
+    towerCount: game.towers.length,
+    enemyCount: game.enemies.length,
+    selectedCooldown,
+    selectedCooldownRatio: selectedCooldownMax > 0 ? clamp(selectedCooldown / selectedCooldownMax, 0, 1) : 0,
+    cooldowns: { ...game.puddingCooldowns },
+  };
+};
 
 const getChargeRatio = (charge: ChargeState) => {
   if (!charge.active) {
@@ -798,6 +817,9 @@ const updateGame = (game: GameModel, charge: ChargeState, dt: number) => {
   game.time += dt;
   game.wave = Math.floor(game.time / 24) + 1;
   game.spawnTimer -= dt;
+  (Object.keys(game.puddingCooldowns) as PuddingKind[]).forEach((kind) => {
+    game.puddingCooldowns[kind] = Math.max(0, game.puddingCooldowns[kind] - dt);
+  });
 
   if (game.wave >= game.nextBossWave && !game.enemies.some((enemy) => enemy.kind === "boss")) {
     spawnBoss(game);
@@ -1072,8 +1094,14 @@ const firePudding = (game: GameModel, target: { x: number; y: number }) => {
     return;
   }
 
+  if (game.puddingCooldowns[game.selected] > 0) {
+    addText(game, CANNON.x + 16, CANNON.y - 58, `${selected.shortName}冷却中`, "#ffc2d1");
+    return;
+  }
+
   const shot = calculateShot(target);
   game.gold -= selected.cost;
+  game.puddingCooldowns[game.selected] = selected.cannonCooldown;
   game.projectiles.push({
     id: game.nextId++,
     kind: game.selected,
@@ -1593,6 +1621,11 @@ export default function App() {
       return;
     }
 
+    if (game.puddingCooldowns[game.selected] > 0) {
+      addText(game, CANNON.x + 12, CANNON.y - 56, `${selected.shortName}还要 ${game.puddingCooldowns[game.selected].toFixed(1)} 秒`, "#ffc2d1");
+      return;
+    }
+
     if (point) {
       chargeRef.current.target = point;
     }
@@ -1635,6 +1668,7 @@ export default function App() {
 
   const selected = PUDDINGS[snapshot.selected];
   const selectedIsAffordable = snapshot.gold >= selected.cost;
+  const selectedIsReady = snapshot.selectedCooldown <= 0;
 
   return (
     <div className="app">
@@ -1700,14 +1734,25 @@ export default function App() {
                 <button
                   key={pudding.kind}
                   type="button"
-                  className={`pudding-card ${snapshot.selected === pudding.kind ? "selected" : ""}`}
+                  className={`pudding-card ${snapshot.selected === pudding.kind ? "selected" : ""} ${
+                    snapshot.cooldowns[pudding.kind] > 0 ? "cooling" : ""
+                  }`}
                   onClick={() => selectPudding(pudding.kind)}
-                  style={{ "--pudding-color": pudding.color, "--pudding-accent": pudding.accent } as React.CSSProperties}
+                  style={
+                    {
+                      "--pudding-color": pudding.color,
+                      "--pudding-accent": pudding.accent,
+                      "--cooldown": `${(snapshot.cooldowns[pudding.kind] / pudding.cannonCooldown) * 100}%`,
+                    } as React.CSSProperties
+                  }
                 >
                   <span className="pudding-orb" />
                   <span>
                     <strong>{pudding.name}</strong>
-                    <small>{pudding.cost} 金币</small>
+                    <small>
+                      {pudding.cost} 金币 / {pudding.cannonCooldownLabel}
+                      {snapshot.cooldowns[pudding.kind] > 0 ? ` / 冷却 ${snapshot.cooldowns[pudding.kind].toFixed(1)}s` : ""}
+                    </small>
                   </span>
                 </button>
               ))}
@@ -1722,19 +1767,28 @@ export default function App() {
             <div className="charge-meter" aria-label="瞄准锁定条">
               <span style={{ width: `${snapshot.chargeRatio * 100}%` }} />
             </div>
+            <div className="cooldown-meter" aria-label="当前布丁冷却条">
+              <span style={{ width: `${(1 - snapshot.selectedCooldownRatio) * 100}%` }} />
+            </div>
             <button
               type="button"
               className="fire-button"
-              disabled={!selectedIsAffordable || snapshot.isGameOver}
+              disabled={!selectedIsAffordable || !selectedIsReady || snapshot.isGameOver}
               onPointerDown={beginCharge}
               onPointerUp={finishCharge}
               onPointerCancel={cancelCharge}
               onPointerLeave={cancelCharge}
             >
-              {snapshot.isCharging ? "松开发射!" : selectedIsAffordable ? "按住后在战场拖动瞄准" : "金币不足"}
+              {snapshot.isCharging
+                ? "松开发射!"
+                : !selectedIsAffordable
+                  ? "金币不足"
+                  : selectedIsReady
+                    ? "按住后在战场拖动瞄准"
+                    : `装填冷却 ${snapshot.selectedCooldown.toFixed(1)}s`}
             </button>
             <p>
-              射击轨迹现在由炮口到鼠标位置决定。把落点放到已有布丁塔附近可合成；后续波次会出现护甲幽灵、女巫幽灵和南瓜幽灵王 Boss。
+              每种布丁有独立装填 CD：焦糖短、奶油中、巧克力长。切换布丁可以穿插发射，但高经济和强控制不能连续堆叠。
             </p>
             <button type="button" className="restart-button" onClick={restart}>
               {snapshot.isGameOver ? "重新开始" : "重置本局"}

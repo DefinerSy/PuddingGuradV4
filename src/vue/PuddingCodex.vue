@@ -26,6 +26,7 @@ defineProps<{
           </header>
           <p><b>地面:</b> {{ pudding.groundSkill }}</p>
           <p><b>命中:</b> {{ pudding.projectileSkill }}</p>
+          <p><b>炮台装填:</b> {{ pudding.cannonCooldownLabel }}</p>
         </div>
       </article>
     </div>
