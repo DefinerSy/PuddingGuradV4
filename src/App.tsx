@@ -51,6 +51,8 @@ interface Enemy {
   y: number;
   hp: number;
   maxHp: number;
+  shield: number;
+  maxShield: number;
   speed: number;
   damage: number;
   radius: number;
@@ -372,6 +374,10 @@ const getEnemyDamage = (kind: EnemyKind) => {
     return 48;
   }
 
+  if (kind === "demolisher") {
+    return 24;
+  }
+
   if (kind === "armored") {
     return 30;
   }
@@ -392,8 +398,16 @@ const getEnemyRadius = (kind: EnemyKind) => {
     return 48;
   }
 
+  if (kind === "demolisher") {
+    return 36;
+  }
+
   if (kind === "armored") {
     return 34;
+  }
+
+  if (kind === "flying") {
+    return 20;
   }
 
   return kind === "elite" ? 30 : 24;
@@ -402,6 +416,10 @@ const getEnemyRadius = (kind: EnemyKind) => {
 const getEnemyAttackCooldown = (kind: EnemyKind) => {
   if (kind === "boss") {
     return 0.78;
+  }
+
+  if (kind === "demolisher") {
+    return 0.95;
   }
 
   if (kind === "elite") {
@@ -420,6 +438,14 @@ const getEnemyReward = (kind: EnemyKind) => {
     return { gold: 80, score: 260 };
   }
 
+  if (kind === "demolisher") {
+    return { gold: 32, score: 110 };
+  }
+
+  if (kind === "flying") {
+    return { gold: 14, score: 48 };
+  }
+
   if (kind === "armored") {
     return { gold: 24, score: 80 };
   }
@@ -435,17 +461,46 @@ const getEnemyReward = (kind: EnemyKind) => {
   return kind === "ranged" ? { gold: 10, score: 35 } : { gold: 8, score: 25 };
 };
 
+const getEnemyShield = (kind: EnemyKind, hpScale: number) => {
+  if (kind === "demolisher") {
+    return Math.round(95 * hpScale);
+  }
+
+  if (kind === "boss") {
+    return Math.round(140 * hpScale);
+  }
+
+  return 0;
+};
+
+const getEnemyTowerDamage = (enemy: Enemy) => {
+  if (enemy.kind === "demolisher") {
+    return enemy.damage + 34;
+  }
+
+  if (enemy.kind === "boss") {
+    return enemy.damage + 16;
+  }
+
+  return enemy.damage;
+};
+
+const isFlyingEnemy = (enemy: Enemy) => enemy.kind === "flying";
+
 const pushEnemy = (game: GameModel, kind: EnemyKind, hpScale: number) => {
   const template = ENEMIES[kind];
   const hp = Math.round(template.hp * hpScale);
+  const shield = getEnemyShield(kind, hpScale);
 
   game.enemies.push({
     id: game.nextId++,
     kind,
     x: WIDTH + (kind === "boss" ? 90 : 42),
-    y: GROUND_Y - (kind === "boss" ? 42 : 30),
+    y: kind === "flying" ? GROUND_Y - 145 - Math.random() * 38 : GROUND_Y - (kind === "boss" ? 42 : 30),
     hp,
     maxHp: hp,
+    shield,
+    maxShield: shield,
     speed: template.speed + (kind === "boss" ? game.wave * 0.7 : game.wave * 1.5),
     damage: getEnemyDamage(kind),
     radius: getEnemyRadius(kind),
@@ -463,7 +518,9 @@ const spawnEnemy = (game: GameModel) => {
   const eliteChance = Math.min(0.12 + game.wave * 0.025, 0.34);
   const armoredChance = game.wave >= 4 ? Math.min(0.08 + game.wave * 0.012, 0.22) : 0;
   const witchChance = game.wave >= 6 ? Math.min(0.05 + game.wave * 0.01, 0.18) : 0;
-  const rangedChance = 0.22;
+  const demolisherChance = game.wave >= 8 ? Math.min(0.04 + game.wave * 0.012, 0.2) : 0;
+  const flyingChance = game.wave >= 7 ? Math.min(0.06 + game.wave * 0.01, 0.19) : 0;
+  const rangedChance = 0.2;
   const roll = Math.random();
   let cursor = eliteChance;
   let kind: EnemyKind = roll < cursor ? "elite" : "normal";
@@ -479,6 +536,16 @@ const spawnEnemy = (game: GameModel) => {
   }
 
   if (kind === "normal") {
+    cursor += demolisherChance;
+    kind = roll < cursor ? "demolisher" : "normal";
+  }
+
+  if (kind === "normal") {
+    cursor += flyingChance;
+    kind = roll < cursor ? "flying" : "normal";
+  }
+
+  if (kind === "normal") {
     cursor += rangedChance;
     kind = roll < cursor ? "ranged" : "normal";
   }
@@ -488,8 +555,21 @@ const spawnEnemy = (game: GameModel) => {
 };
 
 const damageEnemy = (game: GameModel, enemy: Enemy, amount: number) => {
-  enemy.hp -= amount;
-  addText(game, enemy.x, enemy.y - 26, `-${Math.round(amount)}`, "#ffef9f");
+  let remainingDamage = amount;
+
+  if (enemy.shield > 0) {
+    const shieldDamage = Math.min(enemy.shield, remainingDamage);
+    enemy.shield -= shieldDamage;
+    remainingDamage -= shieldDamage;
+    addText(game, enemy.x, enemy.y - 42, `盾 -${Math.round(shieldDamage)}`, "#8de9ff");
+  }
+
+  if (remainingDamage <= 0) {
+    return;
+  }
+
+  enemy.hp -= remainingDamage;
+  addText(game, enemy.x, enemy.y - 26, `-${Math.round(remainingDamage)}`, "#ffef9f");
 };
 
 const damageKing = (game: GameModel, amount: number, x = KING.x + KING.width / 2, y = KING.y) => {
@@ -660,7 +740,7 @@ const findBlockingTower = (game: GameModel, enemy: Enemy) => {
     const stats = getTowerStats(tower.ingredients);
     const contactDistance = stats.blockRadius + enemy.radius;
 
-    if (enemy.x >= tower.x && enemy.x - tower.x <= contactDistance + 3 && tower.x > bestX) {
+    if (!isFlyingEnemy(enemy) && enemy.x >= tower.x && enemy.x - tower.x <= contactDistance + 3 && tower.x > bestX) {
       target = tower;
       bestX = tower.x;
     }
@@ -862,7 +942,13 @@ const updateGame = (game: GameModel, charge: ChargeState, dt: number) => {
       enemy.x = blockingTower.x + stats.blockRadius + enemy.radius;
 
       if (enemy.attackTimer <= 0) {
-        damageTower(game, blockingTower, enemy.damage);
+        damageTower(game, blockingTower, getEnemyTowerDamage(enemy));
+
+        if (enemy.kind === "demolisher") {
+          blockingTower.shield = Math.max(0, blockingTower.shield - 1);
+          addText(game, blockingTower.x, blockingTower.y - 58, "拆迁重锤!", "#f4a261");
+        }
+
         enemy.attackTimer = getEnemyAttackCooldown(enemy.kind);
       }
 
@@ -875,6 +961,10 @@ const updateGame = (game: GameModel, charge: ChargeState, dt: number) => {
     }
 
     enemy.x -= enemy.speed * getEnemySlowFactor(game, enemy) * dt;
+
+    if (isFlyingEnemy(enemy)) {
+      enemy.y += Math.sin(game.time * 3 + enemy.id) * 10 * dt;
+    }
   });
 
   const enemiesAfterCombat: Enemy[] = [];
@@ -1241,6 +1331,37 @@ const drawEnemy = (ctx: CanvasRenderingContext2D, enemy: Enemy, slowed: boolean)
     ctx.stroke();
   }
 
+  if (enemy.kind === "demolisher") {
+    ctx.strokeStyle = "#ffd166";
+    ctx.lineWidth = 5;
+    ctx.beginPath();
+    ctx.arc(enemy.x, enemy.y - 6, enemy.radius + 8, Math.PI * 0.82, Math.PI * 2.18);
+    ctx.stroke();
+    ctx.fillStyle = "#3b2149";
+    ctx.fillRect(enemy.x + 18, enemy.y - 12, 9, 38);
+    ctx.fillStyle = "#f4a261";
+    ctx.beginPath();
+    ctx.arc(enemy.x + 22, enemy.y + 34, 12, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  if (enemy.kind === "flying") {
+    ctx.fillStyle = "rgba(205, 180, 219, 0.82)";
+    ctx.beginPath();
+    ctx.moveTo(enemy.x - 10, enemy.y - 22);
+    ctx.quadraticCurveTo(enemy.x - 52, enemy.y - 48, enemy.x - 34, enemy.y - 4);
+    ctx.quadraticCurveTo(enemy.x - 24, enemy.y - 18, enemy.x - 10, enemy.y - 8);
+    ctx.moveTo(enemy.x + 10, enemy.y - 22);
+    ctx.quadraticCurveTo(enemy.x + 52, enemy.y - 48, enemy.x + 34, enemy.y - 4);
+    ctx.quadraticCurveTo(enemy.x + 24, enemy.y - 18, enemy.x + 10, enemy.y - 8);
+    ctx.fill();
+    ctx.strokeStyle = "rgba(255, 248, 232, 0.3)";
+    ctx.beginPath();
+    ctx.moveTo(enemy.x - 34, enemy.y + 30);
+    ctx.quadraticCurveTo(enemy.x - 4, GROUND_Y - 30, enemy.x + 22, GROUND_Y - 8);
+    ctx.stroke();
+  }
+
   if (enemy.kind === "witch") {
     ctx.fillStyle = "#35204c";
     ctx.beginPath();
@@ -1256,6 +1377,14 @@ const drawEnemy = (ctx: CanvasRenderingContext2D, enemy: Enemy, slowed: boolean)
   ctx.fillRect(enemy.x - enemy.radius, enemy.y - enemy.radius - 18, enemy.radius * 2, 6);
   ctx.fillStyle = "#ff6b6b";
   ctx.fillRect(enemy.x - enemy.radius, enemy.y - enemy.radius - 18, enemy.radius * 2 * (enemy.hp / enemy.maxHp), 6);
+
+  if (enemy.maxShield > 0) {
+    ctx.fillStyle = "rgba(0, 0, 0, 0.45)";
+    ctx.fillRect(enemy.x - enemy.radius, enemy.y - enemy.radius - 27, enemy.radius * 2, 5);
+    ctx.fillStyle = "#8de9ff";
+    ctx.fillRect(enemy.x - enemy.radius, enemy.y - enemy.radius - 27, enemy.radius * 2 * (enemy.shield / enemy.maxShield), 5);
+  }
+
   ctx.restore();
 };
 

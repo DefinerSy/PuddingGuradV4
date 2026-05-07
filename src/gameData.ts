@@ -1,5 +1,5 @@
 export type PuddingKind = "caramel" | "cream" | "chocolate";
-export type EnemyKind = "normal" | "ranged" | "elite" | "armored" | "witch" | "boss";
+export type EnemyKind = "normal" | "ranged" | "elite" | "armored" | "witch" | "demolisher" | "flying" | "boss";
 export type FusionLevel = 2 | 3;
 
 export interface PuddingInfo {
@@ -307,6 +307,24 @@ export const ENEMIES: Record<EnemyKind, EnemyInfo> = {
     speed: 44,
     attack: "强化口水",
     description: "更强的远程敌人，会从远处连续吐出腐蚀口水攻击布丁防线。",
+  },
+  demolisher: {
+    kind: "demolisher",
+    name: "盾锤拆迁幽灵",
+    color: "#f4a261",
+    hp: 240,
+    speed: 36,
+    attack: "护盾拆塔",
+    description: "后期出现的拆迁单位，自带一层幽灵护盾，碰到布丁塔时会造成高额塔伤害。",
+  },
+  flying: {
+    kind: "flying",
+    name: "蝙蝠飞行幽灵",
+    color: "#cdb4db",
+    hp: 76,
+    speed: 86,
+    attack: "飞越防线",
+    description: "飞行单位会越过地面布丁塔，不会被阻挡，需要用炮台射击或手动抛射拦截。",
   },
   boss: {
     kind: "boss",
