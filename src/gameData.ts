@@ -8,11 +8,13 @@ export interface PuddingInfo {
   name: string;
   shortName: string;
   cost: number;
+  cannonCooldown: number;
   color: string;
   accent: string;
   groundSkill: string;
   projectileSkill: string;
   cooldownLabel: string;
+  cannonCooldownLabel: string;
 }
 
 export interface EnemyInfo {
@@ -53,33 +55,39 @@ export const PUDDINGS: Record<PuddingKind, PuddingInfo> = {
     name: "焦糖布丁",
     shortName: "焦糖",
     cost: 30,
+    cannonCooldown: 1.15,
     color: "#ffd166",
     accent: "#b56b20",
     groundSkill: "落地后成为布丁炮台，每隔一段时间向射程内幽灵发射布丁子弹。",
     projectileSkill: "直接砸中敌人时造成大范围伤害，并把敌人震退。",
     cooldownLabel: "1.35 秒 / 发",
+    cannonCooldownLabel: "1.15 秒装填",
   },
   cream: {
     kind: "cream",
     name: "奶油布丁",
     shortName: "奶油",
     cost: 24,
+    cannonCooldown: 2.2,
     color: "#fff3d7",
     accent: "#f6a8d7",
     groundSkill: "落地后定期产出金币，让玩家可以继续装填更多布丁。",
     projectileSkill: "直接砸中敌人时造成大范围小伤害，并立即生成一次金币。",
     cooldownLabel: "3 秒 / 金币",
+    cannonCooldownLabel: "2.2 秒装填",
   },
   chocolate: {
     kind: "chocolate",
     name: "巧克力布丁",
     shortName: "巧克力",
     cost: 36,
+    cannonCooldown: 2.8,
     color: "#7b4a2f",
     accent: "#2f1d16",
     groundSkill: "落地后定期叠加护盾，最多 3 层，可抵挡幽灵口水或碰撞伤害。",
     projectileSkill: "砸中敌人时在地面炸出巧克力泥潭，范围内敌人减速。",
     cooldownLabel: "4 秒 / 护盾",
+    cannonCooldownLabel: "2.8 秒装填",
   },
 };
 

@@ -172,6 +172,8 @@ button {
 }
 
 .pudding-card {
+  position: relative;
+  overflow: hidden;
   display: grid;
   grid-template-columns: auto 1fr;
   gap: 12px;
@@ -188,6 +190,23 @@ button {
     transform 160ms ease,
     border-color 160ms ease,
     background 160ms ease;
+}
+
+.pudding-card::after {
+  position: absolute;
+  inset: auto 0 0;
+  height: 4px;
+  background: linear-gradient(90deg, var(--pudding-color), var(--pudding-accent));
+  content: "";
+  opacity: 0;
+  transform: translateX(calc(-1 * var(--cooldown, 0%)));
+  transition:
+    opacity 120ms ease,
+    transform 120ms linear;
+}
+
+.pudding-card.cooling::after {
+  opacity: 0.9;
 }
 
 .pudding-card:hover,
@@ -220,19 +239,32 @@ button {
   background: rgba(255, 202, 122, 0.06);
 }
 
-.charge-meter {
+.charge-meter,
+.cooldown-meter {
   overflow: hidden;
   height: 14px;
   border-radius: 999px;
   background: rgba(0, 0, 0, 0.35);
 }
 
-.charge-meter span {
+.charge-meter span,
+.cooldown-meter span {
   display: block;
   height: 100%;
   border-radius: inherit;
-  background: linear-gradient(90deg, #ffd166, #ff8fab, #a36bff);
   transition: width 80ms linear;
+}
+
+.charge-meter span {
+  background: linear-gradient(90deg, #ffd166, #ff8fab, #a36bff);
+}
+
+.cooldown-meter {
+  height: 8px;
+}
+
+.cooldown-meter span {
+  background: linear-gradient(90deg, #8de9ff, #ffd166);
 }
 
 .fire-button,
