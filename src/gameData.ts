@@ -1,5 +1,5 @@
 export type PuddingKind = "caramel" | "cream" | "chocolate";
-export type EnemyKind = "normal" | "ranged" | "elite";
+export type EnemyKind = "normal" | "ranged" | "elite" | "armored" | "witch" | "boss";
 export type FusionLevel = 2 | 3;
 
 export interface PuddingInfo {
@@ -289,6 +289,33 @@ export const ENEMIES: Record<EnemyKind, EnemyInfo> = {
     speed: 68,
     attack: "高血量近战",
     description: "血量很高、速度稍快，碰到国王时会造成更重伤害。",
+  },
+  armored: {
+    kind: "armored",
+    name: "护甲幽灵",
+    color: "#9bb1ff",
+    hp: 190,
+    speed: 34,
+    attack: "重甲推进",
+    description: "披着糖果桶盔甲缓慢推进，生命很高，专门消耗前排布丁塔。",
+  },
+  witch: {
+    kind: "witch",
+    name: "女巫幽灵",
+    color: "#b9fbc0",
+    hp: 92,
+    speed: 44,
+    attack: "强化口水",
+    description: "更强的远程敌人，会从远处连续吐出腐蚀口水攻击布丁防线。",
+  },
+  boss: {
+    kind: "boss",
+    name: "南瓜幽灵王",
+    color: "#ff7a3d",
+    hp: 720,
+    speed: 30,
+    attack: "Boss 冲城",
+    description: "每隔数波出现一次的巨型 Boss，生命极高，攻击布丁塔和国王都非常痛。",
   },
 };
 

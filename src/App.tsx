@@ -15,6 +15,7 @@ const GRAVITY = 820;
 const SHOT_GRAVITY = 620;
 const KING = { x: 74, y: 350, width: 132, height: 94, maxHp: 120 };
 const CANNON = { x: 152, y: 312 };
+const SHOT_ORIGIN = { x: CANNON.x + 38, y: CANNON.y - 16 };
 const MAX_FUSION_LEVEL = 3;
 const FUSION_DISTANCE = 58;
 
@@ -112,12 +113,14 @@ interface GameModel {
   slowZones: SlowZone[];
   floatingTexts: FloatingText[];
   nextId: number;
+  nextBossWave: number;
   isGameOver: boolean;
 }
 
 interface ChargeState {
   active: boolean;
   startedAt: number;
+  target: { x: number; y: number };
 }
 
 interface GameSnapshot {
@@ -160,6 +163,42 @@ interface TowerStats {
 const clamp = (value: number, min: number, max: number) => Math.min(max, Math.max(min, value));
 
 const distance = (ax: number, ay: number, bx: number, by: number) => Math.hypot(ax - bx, ay - by);
+
+const getDefaultAimTarget = () => ({ x: 620, y: GROUND_Y - 16 });
+
+const clampAimTarget = (x: number, y: number) => ({
+  x: clamp(x, SHOT_ORIGIN.x + 48, WIDTH - 32),
+  y: clamp(y, 70, GROUND_Y - 16),
+});
+
+const getCanvasPoint = (event: React.PointerEvent<HTMLElement>) => {
+  if (!(event.currentTarget instanceof HTMLCanvasElement)) {
+    return undefined;
+  }
+
+  const rect = event.currentTarget.getBoundingClientRect();
+  const scaleX = WIDTH / rect.width;
+  const scaleY = HEIGHT / rect.height;
+
+  return clampAimTarget((event.clientX - rect.left) * scaleX, (event.clientY - rect.top) * scaleY);
+};
+
+const calculateShot = (target: { x: number; y: number }) => {
+  const aim = clampAimTarget(target.x, target.y);
+  const dx = aim.x - SHOT_ORIGIN.x;
+  const dy = aim.y - SHOT_ORIGIN.y;
+  const flightTime = clamp(Math.abs(dx) / 430 + Math.max(0, -dy) / 900, 0.55, 1.6);
+  const vx = dx / flightTime;
+  const vy = (dy - 0.5 * GRAVITY * flightTime * flightTime) / flightTime;
+
+  return {
+    ...aim,
+    vx,
+    vy,
+    flightTime,
+    power: clamp(Math.hypot(vx, vy) / 820, 0.25, 1),
+  };
+};
 
 const countIngredients = (ingredients: PuddingKind[]): IngredientCounts =>
   ingredients.reduce<IngredientCounts>(
@@ -292,6 +331,7 @@ const createGame = (): GameModel => ({
   slowZones: [],
   floatingTexts: [],
   nextId: 1,
+  nextBossWave: 5,
   isGameOver: false,
 });
 
@@ -327,27 +367,124 @@ const getChargeRatio = (charge: ChargeState) => {
   return clamp((performance.now() - charge.startedAt) / 1350, 0, 1);
 };
 
-const spawnEnemy = (game: GameModel) => {
-  const eliteChance = Math.min(0.12 + game.wave * 0.025, 0.34);
-  const rangedChance = 0.24;
-  const roll = Math.random();
-  const kind: EnemyKind = roll < eliteChance ? "elite" : roll < eliteChance + rangedChance ? "ranged" : "normal";
+const getEnemyDamage = (kind: EnemyKind) => {
+  if (kind === "boss") {
+    return 48;
+  }
+
+  if (kind === "armored") {
+    return 30;
+  }
+
+  if (kind === "elite") {
+    return 26;
+  }
+
+  if (kind === "witch") {
+    return 20;
+  }
+
+  return kind === "ranged" ? 14 : 16;
+};
+
+const getEnemyRadius = (kind: EnemyKind) => {
+  if (kind === "boss") {
+    return 48;
+  }
+
+  if (kind === "armored") {
+    return 34;
+  }
+
+  return kind === "elite" ? 30 : 24;
+};
+
+const getEnemyAttackCooldown = (kind: EnemyKind) => {
+  if (kind === "boss") {
+    return 0.78;
+  }
+
+  if (kind === "elite") {
+    return 0.9;
+  }
+
+  if (kind === "witch") {
+    return 1.85;
+  }
+
+  return kind === "ranged" ? 1.45 : 1.15;
+};
+
+const getEnemyReward = (kind: EnemyKind) => {
+  if (kind === "boss") {
+    return { gold: 80, score: 260 };
+  }
+
+  if (kind === "armored") {
+    return { gold: 24, score: 80 };
+  }
+
+  if (kind === "witch") {
+    return { gold: 18, score: 65 };
+  }
+
+  if (kind === "elite") {
+    return { gold: 18, score: 60 };
+  }
+
+  return kind === "ranged" ? { gold: 10, score: 35 } : { gold: 8, score: 25 };
+};
+
+const pushEnemy = (game: GameModel, kind: EnemyKind, hpScale: number) => {
   const template = ENEMIES[kind];
-  const hpScale = 1 + (game.wave - 1) * 0.12;
   const hp = Math.round(template.hp * hpScale);
 
   game.enemies.push({
     id: game.nextId++,
     kind,
-    x: WIDTH + 42,
-    y: GROUND_Y - 30,
+    x: WIDTH + (kind === "boss" ? 90 : 42),
+    y: GROUND_Y - (kind === "boss" ? 42 : 30),
     hp,
     maxHp: hp,
-    speed: template.speed + game.wave * 1.5,
-    damage: kind === "elite" ? 26 : kind === "ranged" ? 14 : 16,
-    radius: kind === "elite" ? 30 : 24,
-    attackTimer: 0.6 + Math.random() * 1.5,
+    speed: template.speed + (kind === "boss" ? game.wave * 0.7 : game.wave * 1.5),
+    damage: getEnemyDamage(kind),
+    radius: getEnemyRadius(kind),
+    attackTimer: kind === "boss" ? 1.2 : 0.6 + Math.random() * 1.5,
   });
+};
+
+const spawnBoss = (game: GameModel) => {
+  const bossScale = 1 + Math.max(0, game.wave - 5) * 0.16;
+  pushEnemy(game, "boss", bossScale);
+  addText(game, WIDTH - 180, 116, "南瓜幽灵王出现!", "#ff9f1c");
+};
+
+const spawnEnemy = (game: GameModel) => {
+  const eliteChance = Math.min(0.12 + game.wave * 0.025, 0.34);
+  const armoredChance = game.wave >= 4 ? Math.min(0.08 + game.wave * 0.012, 0.22) : 0;
+  const witchChance = game.wave >= 6 ? Math.min(0.05 + game.wave * 0.01, 0.18) : 0;
+  const rangedChance = 0.22;
+  const roll = Math.random();
+  let cursor = eliteChance;
+  let kind: EnemyKind = roll < cursor ? "elite" : "normal";
+
+  if (kind === "normal") {
+    cursor += armoredChance;
+    kind = roll < cursor ? "armored" : "normal";
+  }
+
+  if (kind === "normal") {
+    cursor += witchChance;
+    kind = roll < cursor ? "witch" : "normal";
+  }
+
+  if (kind === "normal") {
+    cursor += rangedChance;
+    kind = roll < cursor ? "ranged" : "normal";
+  }
+
+  const hpScale = 1 + (game.wave - 1) * 0.12;
+  pushEnemy(game, kind, hpScale);
 };
 
 const damageEnemy = (game: GameModel, enemy: Enemy, amount: number) => {
@@ -564,6 +701,11 @@ const updateGame = (game: GameModel, charge: ChargeState, dt: number) => {
   game.wave = Math.floor(game.time / 24) + 1;
   game.spawnTimer -= dt;
 
+  if (game.wave >= game.nextBossWave && !game.enemies.some((enemy) => enemy.kind === "boss")) {
+    spawnBoss(game);
+    game.nextBossWave += 5;
+  }
+
   if (game.spawnTimer <= 0) {
     spawnEnemy(game);
     game.spawnTimer = Math.max(0.75, 2.2 - game.wave * 0.11) + Math.random() * 0.75;
@@ -721,15 +863,15 @@ const updateGame = (game: GameModel, charge: ChargeState, dt: number) => {
 
       if (enemy.attackTimer <= 0) {
         damageTower(game, blockingTower, enemy.damage);
-        enemy.attackTimer = enemy.kind === "elite" ? 0.9 : enemy.kind === "ranged" ? 1.45 : 1.15;
+        enemy.attackTimer = getEnemyAttackCooldown(enemy.kind);
       }
 
       return;
     }
 
-    if (enemy.kind === "ranged" && enemy.x < WIDTH - 135 && enemy.attackTimer <= 0) {
+    if ((enemy.kind === "ranged" || enemy.kind === "witch") && enemy.x < WIDTH - 135 && enemy.attackTimer <= 0) {
       spitAtTarget(game, enemy);
-      enemy.attackTimer = 2.75;
+      enemy.attackTimer = enemy.kind === "witch" ? 1.95 : 2.75;
     }
 
     enemy.x -= enemy.speed * getEnemySlowFactor(game, enemy) * dt;
@@ -738,10 +880,10 @@ const updateGame = (game: GameModel, charge: ChargeState, dt: number) => {
   const enemiesAfterCombat: Enemy[] = [];
   game.enemies.forEach((enemy) => {
     if (enemy.hp <= 0) {
-      const gold = enemy.kind === "elite" ? 18 : enemy.kind === "ranged" ? 10 : 8;
-      game.gold += gold;
-      game.score += enemy.kind === "elite" ? 60 : enemy.kind === "ranged" ? 35 : 25;
-      addText(game, enemy.x, enemy.y - 30, `击退 +${gold}`, "#b8f7d4");
+      const reward = getEnemyReward(enemy.kind);
+      game.gold += reward.gold;
+      game.score += reward.score;
+      addText(game, enemy.x, enemy.y - 30, `击退 +${reward.gold}`, "#b8f7d4");
       return;
     }
 
@@ -804,7 +946,7 @@ const updateGame = (game: GameModel, charge: ChargeState, dt: number) => {
   }
 };
 
-const firePudding = (game: GameModel, ratio: number) => {
+const firePudding = (game: GameModel, target: { x: number; y: number }) => {
   if (game.isGameOver) {
     return;
   }
@@ -815,19 +957,19 @@ const firePudding = (game: GameModel, ratio: number) => {
     return;
   }
 
-  const power = clamp(ratio, 0.18, 1);
+  const shot = calculateShot(target);
   game.gold -= selected.cost;
   game.projectiles.push({
     id: game.nextId++,
     kind: game.selected,
-    x: CANNON.x + 38,
-    y: CANNON.y - 16,
-    vx: 300 + power * 470,
-    vy: -255 - power * 430,
+    x: SHOT_ORIGIN.x,
+    y: SHOT_ORIGIN.y,
+    vx: shot.vx,
+    vy: shot.vy,
     radius: 16,
-    power,
+    power: shot.power,
   });
-  addText(game, CANNON.x + 38, CANNON.y - 48, `${selected.shortName}发射!`, selected.color);
+  addText(game, SHOT_ORIGIN.x, CANNON.y - 48, `${selected.shortName}发射!`, selected.color);
 };
 
 const drawBackground = (ctx: CanvasRenderingContext2D) => {
@@ -1000,18 +1142,27 @@ const drawTrajectory = (ctx: CanvasRenderingContext2D, charge: ChargeState) => {
     return;
   }
 
-  const power = clamp(getChargeRatio(charge), 0.18, 1);
-  let x = CANNON.x + 38;
-  let y = CANNON.y - 16;
-  let vx = 300 + power * 470;
-  let vy = -255 - power * 430;
+  const shot = calculateShot(charge.target);
+  let x = SHOT_ORIGIN.x;
+  let y = SHOT_ORIGIN.y;
+  let vx = shot.vx;
+  let vy = shot.vy;
 
   ctx.save();
-  ctx.fillStyle = "rgba(255, 255, 255, 0.68)";
-  for (let i = 0; i < 26; i += 1) {
-    x += vx * 0.07;
-    vy += GRAVITY * 0.07;
-    y += vy * 0.07;
+  ctx.strokeStyle = "rgba(255, 248, 232, 0.32)";
+  ctx.lineWidth = 1.5;
+  ctx.setLineDash([8, 8]);
+  ctx.beginPath();
+  ctx.moveTo(SHOT_ORIGIN.x, SHOT_ORIGIN.y);
+  ctx.lineTo(shot.x, shot.y);
+  ctx.stroke();
+  ctx.setLineDash([]);
+
+  ctx.fillStyle = "rgba(255, 255, 255, 0.72)";
+  for (let i = 0; i < 32; i += 1) {
+    x += vx * 0.055;
+    vy += GRAVITY * 0.055;
+    y += vy * 0.055;
     if (y > GROUND_Y + 12 || x > WIDTH) {
       break;
     }
@@ -1019,6 +1170,12 @@ const drawTrajectory = (ctx: CanvasRenderingContext2D, charge: ChargeState) => {
     ctx.arc(x, y, Math.max(2, 5 - i * 0.12), 0, Math.PI * 2);
     ctx.fill();
   }
+
+  ctx.strokeStyle = "#ffca7a";
+  ctx.lineWidth = 2;
+  ctx.beginPath();
+  ctx.arc(shot.x, shot.y, 12, 0, Math.PI * 2);
+  ctx.stroke();
   ctx.restore();
 };
 
@@ -1045,6 +1202,26 @@ const drawEnemy = (ctx: CanvasRenderingContext2D, enemy: Enemy, slowed: boolean)
   ctx.arc(enemy.x - 8, enemy.y - 9, 3.5, 0, Math.PI * 2);
   ctx.arc(enemy.x + 8, enemy.y - 9, 3.5, 0, Math.PI * 2);
   ctx.fill();
+
+  if (enemy.kind === "boss") {
+    ctx.fillStyle = "#ffca7a";
+    ctx.beginPath();
+    ctx.moveTo(enemy.x - 28, enemy.y - 54);
+    ctx.lineTo(enemy.x - 8, enemy.y - 28);
+    ctx.lineTo(enemy.x, enemy.y - 58);
+    ctx.lineTo(enemy.x + 8, enemy.y - 28);
+    ctx.lineTo(enemy.x + 28, enemy.y - 54);
+    ctx.lineTo(enemy.x + 22, enemy.y - 20);
+    ctx.lineTo(enemy.x - 22, enemy.y - 20);
+    ctx.closePath();
+    ctx.fill();
+    ctx.strokeStyle = "#2c183a";
+    ctx.lineWidth = 4;
+    ctx.beginPath();
+    ctx.arc(enemy.x, enemy.y + 2, 18, 0.15, Math.PI - 0.15);
+    ctx.stroke();
+  }
+
   if (enemy.kind === "elite") {
     ctx.strokeStyle = "#ff8fab";
     ctx.lineWidth = 3;
@@ -1055,10 +1232,30 @@ const drawEnemy = (ctx: CanvasRenderingContext2D, enemy: Enemy, slowed: boolean)
     ctx.lineTo(enemy.x + 24, enemy.y - 38);
     ctx.stroke();
   }
+
+  if (enemy.kind === "armored") {
+    ctx.strokeStyle = "#f6f1ff";
+    ctx.lineWidth = 5;
+    ctx.beginPath();
+    ctx.arc(enemy.x, enemy.y - 5, enemy.radius + 6, Math.PI * 0.95, Math.PI * 2.05);
+    ctx.stroke();
+  }
+
+  if (enemy.kind === "witch") {
+    ctx.fillStyle = "#35204c";
+    ctx.beginPath();
+    ctx.moveTo(enemy.x - 24, enemy.y - 30);
+    ctx.lineTo(enemy.x, enemy.y - 64);
+    ctx.lineTo(enemy.x + 24, enemy.y - 30);
+    ctx.closePath();
+    ctx.fill();
+    ctx.fillRect(enemy.x - 28, enemy.y - 31, 56, 7);
+  }
+
   ctx.fillStyle = "rgba(0, 0, 0, 0.45)";
-  ctx.fillRect(enemy.x - 24, enemy.y - enemy.radius - 18, 48, 6);
+  ctx.fillRect(enemy.x - enemy.radius, enemy.y - enemy.radius - 18, enemy.radius * 2, 6);
   ctx.fillStyle = "#ff6b6b";
-  ctx.fillRect(enemy.x - 24, enemy.y - enemy.radius - 18, 48 * (enemy.hp / enemy.maxHp), 6);
+  ctx.fillRect(enemy.x - enemy.radius, enemy.y - enemy.radius - 18, enemy.radius * 2 * (enemy.hp / enemy.maxHp), 6);
   ctx.restore();
 };
 
@@ -1190,7 +1387,7 @@ const drawGame = (canvas: HTMLCanvasElement, game: GameModel, charge: ChargeStat
 export default function App() {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const gameRef = useRef<GameModel>(createGame());
-  const chargeRef = useRef<ChargeState>({ active: false, startedAt: 0 });
+  const chargeRef = useRef<ChargeState>({ active: false, startedAt: 0, target: getDefaultAimTarget() });
   const [snapshot, setSnapshot] = useState<GameSnapshot>(() => makeSnapshot(gameRef.current, chargeRef.current));
 
   useEffect(() => {
@@ -1219,10 +1416,19 @@ export default function App() {
     setSnapshot(makeSnapshot(gameRef.current, chargeRef.current));
   }, []);
 
+  const updateAim = useCallback((event: React.PointerEvent<HTMLElement>) => {
+    const point = getCanvasPoint(event);
+
+    if (point) {
+      chargeRef.current.target = point;
+    }
+  }, []);
+
   const beginCharge = useCallback((event: React.PointerEvent<HTMLElement>) => {
     event.preventDefault();
     const game = gameRef.current;
     const selected = PUDDINGS[game.selected];
+    const point = getCanvasPoint(event);
 
     if (game.isGameOver) {
       return;
@@ -1233,6 +1439,10 @@ export default function App() {
       return;
     }
 
+    if (point) {
+      chargeRef.current.target = point;
+    }
+
     event.currentTarget.setPointerCapture(event.pointerId);
     chargeRef.current.active = true;
     chargeRef.current.startedAt = performance.now();
@@ -1240,13 +1450,19 @@ export default function App() {
 
   const finishCharge = useCallback((event: React.PointerEvent<HTMLElement>) => {
     event.preventDefault();
+    const point = getCanvasPoint(event);
+
+    if (point) {
+      chargeRef.current.target = point;
+    }
+
     if (!chargeRef.current.active) {
       return;
     }
 
-    const ratio = getChargeRatio(chargeRef.current);
+    const target = chargeRef.current.target;
     chargeRef.current.active = false;
-    firePudding(gameRef.current, ratio);
+    firePudding(gameRef.current, target);
 
     if (event.currentTarget.hasPointerCapture(event.pointerId)) {
       event.currentTarget.releasePointerCapture(event.pointerId);
@@ -1259,7 +1475,7 @@ export default function App() {
 
   const restart = useCallback(() => {
     gameRef.current = createGame();
-    chargeRef.current = { active: false, startedAt: 0 };
+    chargeRef.current = { active: false, startedAt: 0, target: getDefaultAimTarget() };
     setSnapshot(makeSnapshot(gameRef.current, chargeRef.current));
   }, []);
 
@@ -1286,6 +1502,7 @@ export default function App() {
               width={WIDTH}
               height={HEIGHT}
               onPointerDown={beginCharge}
+              onPointerMove={updateAim}
               onPointerUp={finishCharge}
               onPointerCancel={cancelCharge}
               onPointerLeave={cancelCharge}
@@ -1293,7 +1510,7 @@ export default function App() {
             />
           </div>
           <div className="quick-tip">
-            <strong>玩法:</strong> 先选择布丁，按住战场或发射按钮蓄力，松开后抛射。落在已有布丁塔附近会自动合成，最多三合成；布丁塔会挡住幽灵并承受攻击。
+            <strong>玩法:</strong> 先选择布丁，按住战场拖到鼠标位置瞄准，炮口会画出一条到鼠标点的抛物线，松开后布丁沿这条曲线飞出。
           </div>
         </section>
 
@@ -1348,7 +1565,7 @@ export default function App() {
               <span>当前装填</span>
               <strong>{selected.name}</strong>
             </div>
-            <div className="charge-meter" aria-label="蓄力条">
+            <div className="charge-meter" aria-label="瞄准锁定条">
               <span style={{ width: `${snapshot.chargeRatio * 100}%` }} />
             </div>
             <button
@@ -1360,10 +1577,10 @@ export default function App() {
               onPointerCancel={cancelCharge}
               onPointerLeave={cancelCharge}
             >
-              {snapshot.isCharging ? "松开发射!" : selectedIsAffordable ? "按住蓄力发射" : "金币不足"}
+              {snapshot.isCharging ? "松开发射!" : selectedIsAffordable ? "按住后在战场拖动瞄准" : "金币不足"}
             </button>
             <p>
-              长按越久，布丁飞得越远、弧线越高。焦糖偏输出，奶油偏经济，巧克力偏防御；把它们叠在一起会进化出混合能力。
+              射击轨迹现在由炮口到鼠标位置决定。把落点放到已有布丁塔附近可合成；后续波次会出现护甲幽灵、女巫幽灵和南瓜幽灵王 Boss。
             </p>
             <button type="button" className="restart-button" onClick={restart}>
               {snapshot.isGameOver ? "重新开始" : "重置本局"}
