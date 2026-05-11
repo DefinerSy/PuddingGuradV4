@@ -8,20 +8,27 @@ import {
 } from "./gameData";
 import VueCodexHost from "./components/VueCodexHost";
 
-const WIDTH = 960;
-const HEIGHT = 540;
-const GROUND_Y = 438;
+const WIDTH = 1024;
+const HEIGHT = 600;
+const NUM_LANES = 2;
+const LANE_HEIGHT = 200;
+const LANE_TOP = 100;
 const GRAVITY = 820;
 const SHOT_GRAVITY = 620;
-const KING = { x: 74, y: 350, width: 132, height: 94, maxHp: 120 };
-const CANNON = { x: 152, y: 312 };
-const SHOT_ORIGIN = { x: CANNON.x + 38, y: CANNON.y - 16 };
+const KING_X = 60;
+const KING_WIDTH = 100;
+const KING_HEIGHT = 80;
+const KING_MAX_HP = 120;
 const MAX_FUSION_LEVEL = 3;
 const FUSION_DISTANCE = 58;
+const LANE_Y = (lane: number) => LANE_TOP + lane * LANE_HEIGHT + LANE_HEIGHT / 2;
+const LANE_GROUND = (lane: number) => LANE_TOP + lane * LANE_HEIGHT + LANE_HEIGHT - 30;
+const CANNON_X = KING_X + KING_WIDTH + 30;
 
 interface Projectile {
   id: number;
   kind: PuddingKind;
+  lane: number;
   x: number;
   y: number;
   vx: number;
@@ -34,6 +41,7 @@ interface Tower {
   id: number;
   kind: PuddingKind;
   ingredients: PuddingKind[];
+  lane: number;
   x: number;
   y: number;
   hp: number;
@@ -47,6 +55,7 @@ interface Tower {
 interface Enemy {
   id: number;
   kind: EnemyKind;
+  lane: number;
   x: number;
   y: number;
   hp: number;
@@ -61,6 +70,7 @@ interface Enemy {
 
 interface TowerBullet {
   id: number;
+  lane: number;
   x: number;
   y: number;
   vx: number;
@@ -76,6 +86,7 @@ interface TowerBullet {
 
 interface EnemyShot {
   id: number;
+  lane: number;
   x: number;
   y: number;
   vx: number;
@@ -85,6 +96,7 @@ interface EnemyShot {
 
 interface SlowZone {
   id: number;
+  lane: number;
   x: number;
   y: number;
   radius: number;
@@ -104,6 +116,7 @@ interface GameModel {
   gold: number;
   kingHp: number;
   wave: number;
+  maxWave: number;
   score: number;
   selected: PuddingKind;
   puddingCooldowns: Record<PuddingKind, number>;
@@ -119,28 +132,23 @@ interface GameModel {
   nextId: number;
   nextBossWave: number;
   isGameOver: boolean;
-}
-
-interface ChargeState {
-  active: boolean;
-  startedAt: number;
-  target: { x: number; y: number };
+  speed: number;
+  paused: boolean;
 }
 
 interface GameSnapshot {
   gold: number;
   kingHp: number;
   wave: number;
+  maxWave: number;
   score: number;
   selected: PuddingKind;
-  isCharging: boolean;
-  chargeRatio: number;
   isGameOver: boolean;
   towerCount: number;
   enemyCount: number;
-  selectedCooldown: number;
-  selectedCooldownRatio: number;
   cooldowns: Record<PuddingKind, number>;
+  speed: number;
+  paused: boolean;
 }
 
 interface IngredientCounts {
@@ -179,42 +187,6 @@ const createPuddingCooldowns = (): Record<PuddingKind, number> => ({
   cream: 0,
   chocolate: 0,
 });
-
-const getDefaultAimTarget = () => ({ x: 620, y: GROUND_Y - 16 });
-
-const clampAimTarget = (x: number, y: number) => ({
-  x: clamp(x, SHOT_ORIGIN.x + 48, WIDTH - 32),
-  y: clamp(y, 70, GROUND_Y - 16),
-});
-
-const getCanvasPoint = (event: React.PointerEvent<HTMLElement>) => {
-  if (!(event.currentTarget instanceof HTMLCanvasElement)) {
-    return undefined;
-  }
-
-  const rect = event.currentTarget.getBoundingClientRect();
-  const scaleX = WIDTH / rect.width;
-  const scaleY = HEIGHT / rect.height;
-
-  return clampAimTarget((event.clientX - rect.left) * scaleX, (event.clientY - rect.top) * scaleY);
-};
-
-const calculateShot = (target: { x: number; y: number }) => {
-  const aim = clampAimTarget(target.x, target.y);
-  const dx = aim.x - SHOT_ORIGIN.x;
-  const dy = aim.y - SHOT_ORIGIN.y;
-  const flightTime = clamp(Math.abs(dx) / 430 + Math.max(0, -dy) / 900, 0.55, 1.6);
-  const vx = dx / flightTime;
-  const vy = (dy - 0.5 * GRAVITY * flightTime * flightTime) / flightTime;
-
-  return {
-    ...aim,
-    vx,
-    vy,
-    flightTime,
-    power: clamp(Math.hypot(vx, vy) / 820, 0.25, 1),
-  };
-};
 
 const countIngredients = (ingredients: PuddingKind[]): IngredientCounts =>
   ingredients.reduce<IngredientCounts>(
@@ -338,7 +310,6 @@ const getTowerLabel = (tower: Tower) => getTowerRecipe(tower)?.shortName ?? PUDD
 
 const getTowerColors = (tower: Tower) => {
   const recipe = getTowerRecipe(tower);
-
   return {
     color: recipe?.color ?? PUDDINGS[tower.ingredients[0]].color,
     accent: recipe?.accent ?? PUDDINGS[tower.ingredients[0]].accent,
@@ -347,8 +318,9 @@ const getTowerColors = (tower: Tower) => {
 
 const createGame = (): GameModel => ({
   gold: 88,
-  kingHp: KING.maxHp,
+  kingHp: KING_MAX_HP,
   wave: 1,
+  maxWave: 20,
   score: 0,
   selected: "caramel",
   puddingCooldowns: createPuddingCooldowns(),
@@ -364,6 +336,8 @@ const createGame = (): GameModel => ({
   nextId: 1,
   nextBossWave: 5,
   isGameOver: false,
+  speed: 1,
+  paused: false,
 });
 
 const addText = (game: GameModel, x: number, y: number, text: string, color = "#fff3d7") => {
@@ -377,163 +351,82 @@ const addText = (game: GameModel, x: number, y: number, text: string, color = "#
   });
 };
 
-const makeSnapshot = (game: GameModel, charge: ChargeState): GameSnapshot => {
-  const selectedCooldown = game.puddingCooldowns[game.selected];
-  const selectedCooldownMax = PUDDINGS[game.selected].cannonCooldown;
-
-  return {
-    gold: Math.floor(game.gold),
-    kingHp: Math.max(0, Math.ceil(game.kingHp)),
-    wave: game.wave,
-    score: game.score,
-    selected: game.selected,
-    isCharging: charge.active,
-    chargeRatio: getChargeRatio(charge),
-    isGameOver: game.isGameOver,
-    towerCount: game.towers.length,
-    enemyCount: game.enemies.length,
-    selectedCooldown,
-    selectedCooldownRatio: selectedCooldownMax > 0 ? clamp(selectedCooldown / selectedCooldownMax, 0, 1) : 0,
-    cooldowns: { ...game.puddingCooldowns },
-  };
-};
-
-const getChargeRatio = (charge: ChargeState) => {
-  if (!charge.active) {
-    return 0;
-  }
-
-  return clamp((performance.now() - charge.startedAt) / 1350, 0, 1);
-};
+const makeSnapshot = (game: GameModel): GameSnapshot => ({
+  gold: Math.floor(game.gold),
+  kingHp: Math.max(0, Math.ceil(game.kingHp)),
+  wave: game.wave,
+  maxWave: game.maxWave,
+  score: game.score,
+  selected: game.selected,
+  isGameOver: game.isGameOver,
+  towerCount: game.towers.length,
+  enemyCount: game.enemies.length,
+  cooldowns: { ...game.puddingCooldowns },
+  speed: game.speed,
+  paused: game.paused,
+});
 
 const getEnemyDamage = (kind: EnemyKind) => {
-  if (kind === "boss") {
-    return 48;
-  }
-
-  if (kind === "demolisher") {
-    return 24;
-  }
-
-  if (kind === "armored") {
-    return 30;
-  }
-
-  if (kind === "elite") {
-    return 26;
-  }
-
-  if (kind === "witch") {
-    return 20;
-  }
-
+  if (kind === "boss") return 48;
+  if (kind === "demolisher") return 24;
+  if (kind === "armored") return 30;
+  if (kind === "elite") return 26;
+  if (kind === "witch") return 20;
   return kind === "ranged" ? 14 : 16;
 };
 
 const getEnemyRadius = (kind: EnemyKind) => {
-  if (kind === "boss") {
-    return 48;
-  }
-
-  if (kind === "demolisher") {
-    return 36;
-  }
-
-  if (kind === "armored") {
-    return 34;
-  }
-
-  if (kind === "flying") {
-    return 20;
-  }
-
-  return kind === "elite" ? 30 : 24;
+  if (kind === "boss") return 40;
+  if (kind === "demolisher") return 30;
+  if (kind === "armored") return 28;
+  if (kind === "flying") return 18;
+  return kind === "elite" ? 26 : 20;
 };
 
 const getEnemyAttackCooldown = (kind: EnemyKind) => {
-  if (kind === "boss") {
-    return 0.78;
-  }
-
-  if (kind === "demolisher") {
-    return 0.95;
-  }
-
-  if (kind === "elite") {
-    return 0.9;
-  }
-
-  if (kind === "witch") {
-    return 1.85;
-  }
-
+  if (kind === "boss") return 0.78;
+  if (kind === "demolisher") return 0.95;
+  if (kind === "elite") return 0.9;
+  if (kind === "witch") return 1.85;
   return kind === "ranged" ? 1.45 : 1.15;
 };
 
 const getEnemyReward = (kind: EnemyKind) => {
-  if (kind === "boss") {
-    return { gold: 80, score: 260 };
-  }
-
-  if (kind === "demolisher") {
-    return { gold: 32, score: 110 };
-  }
-
-  if (kind === "flying") {
-    return { gold: 14, score: 48 };
-  }
-
-  if (kind === "armored") {
-    return { gold: 24, score: 80 };
-  }
-
-  if (kind === "witch") {
-    return { gold: 18, score: 65 };
-  }
-
-  if (kind === "elite") {
-    return { gold: 18, score: 60 };
-  }
-
+  if (kind === "boss") return { gold: 80, score: 260 };
+  if (kind === "demolisher") return { gold: 32, score: 110 };
+  if (kind === "flying") return { gold: 14, score: 48 };
+  if (kind === "armored") return { gold: 24, score: 80 };
+  if (kind === "witch") return { gold: 18, score: 65 };
+  if (kind === "elite") return { gold: 18, score: 60 };
   return kind === "ranged" ? { gold: 10, score: 35 } : { gold: 8, score: 25 };
 };
 
 const getEnemyShield = (kind: EnemyKind, hpScale: number) => {
-  if (kind === "demolisher") {
-    return Math.round(95 * hpScale);
-  }
-
-  if (kind === "boss") {
-    return Math.round(140 * hpScale);
-  }
-
+  if (kind === "demolisher") return Math.round(95 * hpScale);
+  if (kind === "boss") return Math.round(140 * hpScale);
   return 0;
 };
 
 const getEnemyTowerDamage = (enemy: Enemy) => {
-  if (enemy.kind === "demolisher") {
-    return enemy.damage + 34;
-  }
-
-  if (enemy.kind === "boss") {
-    return enemy.damage + 16;
-  }
-
+  if (enemy.kind === "demolisher") return enemy.damage + 34;
+  if (enemy.kind === "boss") return enemy.damage + 16;
   return enemy.damage;
 };
 
 const isFlyingEnemy = (enemy: Enemy) => enemy.kind === "flying";
 
-const pushEnemy = (game: GameModel, kind: EnemyKind, hpScale: number) => {
+const pushEnemy = (game: GameModel, kind: EnemyKind, hpScale: number, lane: number) => {
   const template = ENEMIES[kind];
   const hp = Math.round(template.hp * hpScale);
   const shield = getEnemyShield(kind, hpScale);
+  const groundY = LANE_GROUND(lane);
 
   game.enemies.push({
     id: game.nextId++,
     kind,
-    x: WIDTH + (kind === "boss" ? 90 : 42),
-    y: kind === "flying" ? GROUND_Y - 145 - Math.random() * 38 : GROUND_Y - (kind === "boss" ? 42 : 30),
+    lane,
+    x: WIDTH + (kind === "boss" ? 70 : 36),
+    y: kind === "flying" ? groundY - 80 - Math.random() * 30 : groundY - (kind === "boss" ? 35 : 22),
     hp,
     maxHp: hp,
     shield,
@@ -547,8 +440,9 @@ const pushEnemy = (game: GameModel, kind: EnemyKind, hpScale: number) => {
 
 const spawnBoss = (game: GameModel) => {
   const bossScale = 1 + Math.max(0, game.wave - 5) * 0.16;
-  pushEnemy(game, "boss", bossScale);
-  addText(game, WIDTH - 180, 116, "南瓜幽灵王出现!", "#ff9f1c");
+  const lane = Math.floor(Math.random() * NUM_LANES);
+  pushEnemy(game, "boss", bossScale, lane);
+  addText(game, WIDTH / 2, LANE_Y(lane) - 40, "南瓜幽灵王出现!", "#ff9f1c");
 };
 
 const spawnEnemy = (game: GameModel) => {
@@ -562,85 +456,61 @@ const spawnEnemy = (game: GameModel) => {
   let cursor = eliteChance;
   let kind: EnemyKind = roll < cursor ? "elite" : "normal";
 
-  if (kind === "normal") {
-    cursor += armoredChance;
-    kind = roll < cursor ? "armored" : "normal";
-  }
+  if (kind === "normal") { cursor += armoredChance; kind = roll < cursor ? "armored" : "normal"; }
+  if (kind === "normal") { cursor += witchChance; kind = roll < cursor ? "witch" : "normal"; }
+  if (kind === "normal") { cursor += demolisherChance; kind = roll < cursor ? "demolisher" : "normal"; }
+  if (kind === "normal") { cursor += flyingChance; kind = roll < cursor ? "flying" : "normal"; }
+  if (kind === "normal") { cursor += rangedChance; kind = roll < cursor ? "ranged" : "normal"; }
 
-  if (kind === "normal") {
-    cursor += witchChance;
-    kind = roll < cursor ? "witch" : "normal";
-  }
-
-  if (kind === "normal") {
-    cursor += demolisherChance;
-    kind = roll < cursor ? "demolisher" : "normal";
-  }
-
-  if (kind === "normal") {
-    cursor += flyingChance;
-    kind = roll < cursor ? "flying" : "normal";
-  }
-
-  if (kind === "normal") {
-    cursor += rangedChance;
-    kind = roll < cursor ? "ranged" : "normal";
-  }
-
+  const lane = Math.floor(Math.random() * NUM_LANES);
   const hpScale = 1 + (game.wave - 1) * 0.12;
-  pushEnemy(game, kind, hpScale);
+  pushEnemy(game, kind, hpScale, lane);
 };
 
 const damageEnemy = (game: GameModel, enemy: Enemy, amount: number, shieldBreak = 1) => {
   let remainingDamage = amount;
-
   if (enemy.shield > 0) {
     const shieldDamage = Math.min(enemy.shield, remainingDamage * shieldBreak);
     enemy.shield -= shieldDamage;
     remainingDamage -= shieldDamage / shieldBreak;
-    addText(game, enemy.x, enemy.y - 42, `${shieldBreak > 1 ? "破盾" : "盾"} -${Math.round(shieldDamage)}`, "#8de9ff");
+    addText(game, enemy.x, enemy.y - 36, `${shieldBreak > 1 ? "破盾" : "盾"} -${Math.round(shieldDamage)}`, "#8de9ff");
   }
-
-  if (remainingDamage <= 0) {
-    return;
-  }
-
+  if (remainingDamage <= 0) return;
   enemy.hp -= remainingDamage;
-  addText(game, enemy.x, enemy.y - 26, `-${Math.round(remainingDamage)}`, "#ffef9f");
+  addText(game, enemy.x, enemy.y - 22, `-${Math.round(remainingDamage)}`, "#ffef9f");
 };
 
-const damageKing = (game: GameModel, amount: number, x = KING.x + KING.width / 2, y = KING.y) => {
+const damageKing = (game: GameModel, amount: number, x: number, y: number) => {
   game.kingHp -= amount;
   addText(game, x, y, `国王 -${Math.round(amount)}`, "#ff8fab");
-
   if (game.kingHp <= 0) {
     game.kingHp = 0;
     game.isGameOver = true;
-    addText(game, KING.x + 60, KING.y - 32, "国王布丁被幽灵吃掉了", "#ff5d73");
+    addText(game, WIDTH / 2, HEIGHT / 2, "国王布丁被幽灵吃掉了", "#ff5d73");
   }
 };
 
 const damageTower = (game: GameModel, tower: Tower, amount: number) => {
   if (tower.shield > 0) {
     tower.shield -= 1;
-    addText(game, tower.x, tower.y - 40, "护盾抵挡", "#8de9ff");
+    addText(game, tower.x, tower.y - 34, "护盾抵挡", "#8de9ff");
     return;
   }
-
   tower.hp -= amount;
-  addText(game, tower.x, tower.y - 34, `-${Math.round(amount)}`, "#ff8fab");
+  addText(game, tower.x, tower.y - 28, `-${Math.round(amount)}`, "#ff8fab");
 };
 
-const createTower = (game: GameModel, x: number, kind: PuddingKind) => {
+const createTower = (game: GameModel, x: number, lane: number, kind: PuddingKind) => {
   const ingredients = [kind];
   const stats = getTowerStats(ingredients);
-
+  const groundY = LANE_GROUND(lane);
   game.towers.push({
     id: game.nextId++,
     kind,
     ingredients,
+    lane,
     x,
-    y: GROUND_Y - 23,
+    y: groundY - 18,
     hp: stats.maxHp,
     maxHp: stats.maxHp,
     attackTimer: 0.45,
@@ -648,7 +518,7 @@ const createTower = (game: GameModel, x: number, kind: PuddingKind) => {
     shieldTimer: stats.shieldInterval || 0.45,
     shield: kind === "chocolate" ? 1 : 0,
   });
-  addText(game, x, GROUND_Y - 60, `${PUDDINGS[kind].shortName}落地!`, PUDDINGS[kind].color);
+  addText(game, x, groundY - 50, `${PUDDINGS[kind].shortName}落地!`, PUDDINGS[kind].color);
 };
 
 const fuseTower = (game: GameModel, tower: Tower, kind: PuddingKind) => {
@@ -666,17 +536,17 @@ const fuseTower = (game: GameModel, tower: Tower, kind: PuddingKind) => {
   if (kind === "cream") {
     const bonus = 6 + countIngredients(tower.ingredients).cream * 4;
     game.gold += bonus;
-    addText(game, tower.x, tower.y - 76, `合成返还 +${bonus}`, "#ffe6a7");
+    addText(game, tower.x, tower.y - 60, `合成返还 +${bonus}`, "#ffe6a7");
   }
-
-  addText(game, tower.x, tower.y - 52, `${recipe?.shortName ?? "布丁塔"}合成!`, recipe?.color ?? PUDDINGS[kind].color);
+  addText(game, tower.x, tower.y - 44, `${recipe?.shortName ?? "布丁塔"}合成!`, recipe?.color ?? PUDDINGS[kind].color);
 };
 
 const addTower = (game: GameModel, projectile: Projectile) => {
-  const x = clamp(projectile.x, KING.x + KING.width + 42, WIDTH - 70);
+  const x = clamp(projectile.x, KING_X + KING_WIDTH + 42, WIDTH - 60);
   const kind = projectile.kind;
+  const lane = projectile.lane;
   const fusableTower = game.towers
-    .filter((tower) => tower.ingredients.length < MAX_FUSION_LEVEL)
+    .filter((tower) => tower.lane === lane && tower.ingredients.length < MAX_FUSION_LEVEL)
     .filter((tower) => Math.abs(tower.x - x) <= FUSION_DISTANCE)
     .sort((left, right) => Math.abs(left.x - x) - Math.abs(right.x - x))[0];
 
@@ -686,139 +556,168 @@ const addTower = (game: GameModel, projectile: Projectile) => {
   }
 
   const fullTower = game.towers.find(
-    (tower) => tower.ingredients.length >= MAX_FUSION_LEVEL && Math.abs(tower.x - x) <= FUSION_DISTANCE,
+    (tower) => tower.lane === lane && tower.ingredients.length >= MAX_FUSION_LEVEL && Math.abs(tower.x - x) <= FUSION_DISTANCE,
   );
-
   if (fullTower) {
-    addText(game, fullTower.x, fullTower.y - 56, "已经三合成满级!", "#ffc2d1");
+    addText(game, fullTower.x, fullTower.y - 44, "已经三合成满级!", "#ffc2d1");
     return;
   }
-
-  createTower(game, x, kind);
+  createTower(game, x, lane, kind);
 };
 
 const applyProjectileSkill = (game: GameModel, projectile: Projectile, hitEnemy: Enemy) => {
   if (projectile.kind === "caramel") {
-    const radius = 108;
+    const radius = 90;
     const damage = 42 + projectile.power * 24;
     game.enemies.forEach((enemy) => {
-      if (distance(projectile.x, projectile.y, enemy.x, enemy.y) <= radius + enemy.radius) {
+      if (enemy.lane === projectile.lane && distance(projectile.x, projectile.y, enemy.x, enemy.y) <= radius + enemy.radius) {
         damageEnemy(game, enemy, damage, 1.15);
-        enemy.x += 38 + projectile.power * 58;
+        enemy.x += 30 + projectile.power * 48;
       }
     });
-    addText(game, projectile.x, projectile.y - 18, "焦糖震荡!", "#ffd166");
+    addText(game, projectile.x, projectile.y - 14, "焦糖震荡!", "#ffd166");
     return;
   }
 
   if (projectile.kind === "cream") {
-    const radius = 112;
+    const radius = 90;
     const damage = 16 + projectile.power * 11;
     game.enemies.forEach((enemy) => {
-      if (distance(projectile.x, projectile.y, enemy.x, enemy.y) <= radius + enemy.radius) {
+      if (enemy.lane === projectile.lane && distance(projectile.x, projectile.y, enemy.x, enemy.y) <= radius + enemy.radius) {
         damageEnemy(game, enemy, damage);
       }
     });
     game.gold += 14;
-    addText(game, projectile.x, projectile.y - 18, "+14 金币", "#ffe6a7");
+    addText(game, projectile.x, projectile.y - 14, "+14 金币", "#ffe6a7");
     return;
   }
 
   game.slowZones.push({
     id: game.nextId++,
+    lane: projectile.lane,
     x: hitEnemy.x,
-    y: GROUND_Y - 8,
-    radius: 128,
+    y: LANE_GROUND(projectile.lane) - 8,
+    radius: 100,
     ttl: 5.4,
   });
   game.enemies.forEach((enemy) => {
-    if (distance(hitEnemy.x, GROUND_Y - 8, enemy.x, enemy.y) <= 128 + enemy.radius) {
+    if (enemy.lane === projectile.lane && distance(hitEnemy.x, LANE_GROUND(projectile.lane) - 8, enemy.x, enemy.y) <= 100 + enemy.radius) {
       damageEnemy(game, enemy, 10, 1.5);
     }
   });
-  addText(game, hitEnemy.x, GROUND_Y - 46, "巧克力泥潭!", "#c08457");
+  addText(game, hitEnemy.x, LANE_GROUND(projectile.lane) - 38, "巧克力泥潭!", "#c08457");
 };
 
 const getEnemySlowFactor = (game: GameModel, enemy: Enemy) => {
-  const inSlowZone = game.slowZones.some((zone) => distance(zone.x, zone.y, enemy.x, enemy.y) <= zone.radius);
+  const inSlowZone = game.slowZones.some((zone) => zone.lane === enemy.lane && distance(zone.x, zone.y, enemy.x, enemy.y) <= zone.radius);
   const towerAuraFactor = game.towers.reduce((factor, tower) => {
+    if (tower.lane !== enemy.lane) return factor;
     const stats = getTowerStats(tower.ingredients);
-
     if (stats.auraSlowRadius > 0 && distance(tower.x, tower.y, enemy.x, enemy.y) <= stats.auraSlowRadius) {
       return Math.min(factor, stats.auraSlowFactor);
     }
-
     return factor;
   }, 1);
-
   return Math.min(inSlowZone ? 0.42 : 1, towerAuraFactor);
-};
-
-const findNearestTower = (game: GameModel, x: number, maxDistance: number) => {
-  let target: Tower | undefined;
-  let best = maxDistance;
-
-  game.towers.forEach((tower) => {
-    const current = Math.abs(tower.x - x);
-    if (current < best) {
-      target = tower;
-      best = current;
-    }
-  });
-
-  return target;
 };
 
 const findBlockingTower = (game: GameModel, enemy: Enemy) => {
   let target: Tower | undefined;
   let bestX = -Infinity;
-
   game.towers.forEach((tower) => {
+    if (tower.lane !== enemy.lane) return;
     const stats = getTowerStats(tower.ingredients);
     const contactDistance = stats.blockRadius + enemy.radius;
-
     if (!isFlyingEnemy(enemy) && enemy.x >= tower.x && enemy.x - tower.x <= contactDistance + 3 && tower.x > bestX) {
       target = tower;
       bestX = tower.x;
     }
   });
+  return target;
+};
 
+const findNearestTower = (game: GameModel, lane: number, x: number, maxDistance: number) => {
+  let target: Tower | undefined;
+  let best = maxDistance;
+  game.towers.forEach((tower) => {
+    if (tower.lane !== lane) return;
+    const current = Math.abs(tower.x - x);
+    if (current < best) { target = tower; best = current; }
+  });
   return target;
 };
 
 const spitAtTarget = (game: GameModel, enemy: Enemy) => {
-  const towerTarget = findNearestTower(game, enemy.x, 360);
-  const targetX = towerTarget?.x ?? KING.x + KING.width * 0.62;
-  const targetY = towerTarget?.y ?? KING.y + 18;
+  const towerTarget = findNearestTower(game, enemy.lane, enemy.x, 360);
+  const targetX = towerTarget?.x ?? KING_X + KING_WIDTH * 0.62;
+  const targetY = towerTarget?.y ?? LANE_Y(enemy.lane);
   const flight = clamp(Math.abs(enemy.x - targetX) / 245, 0.85, 1.45);
   const vx = (targetX - enemy.x) / flight;
   const vy = (targetY - enemy.y - 0.5 * SHOT_GRAVITY * flight * flight) / flight;
 
   game.enemyShots.push({
     id: game.nextId++,
+    lane: enemy.lane,
     x: enemy.x - 8,
-    y: enemy.y - 16,
+    y: enemy.y - 12,
     vx,
     vy,
     damage: enemy.damage,
   });
 };
 
-const updateGame = (game: GameModel, charge: ChargeState, dt: number) => {
-  if (game.isGameOver) {
-    game.floatingTexts.forEach((text) => {
-      text.ttl -= dt;
-      text.y -= 18 * dt;
-    });
-    game.floatingTexts = game.floatingTexts.filter((text) => text.ttl > 0);
+const firePudding = (game: GameModel, lane: number) => {
+  if (game.isGameOver || game.paused) return;
+
+  const selected = PUDDINGS[game.selected];
+  if (game.gold < selected.cost) {
+    addText(game, CANNON_X + 60, LANE_Y(lane) - 20, "金币不足", "#ff8fab");
+    return;
+  }
+  if (game.puddingCooldowns[game.selected] > 0) {
+    addText(game, CANNON_X + 60, LANE_Y(lane) - 20, `${selected.shortName}冷却中`, "#ffc2d1");
     return;
   }
 
-  game.time += dt;
-  game.wave = Math.floor(game.time / 24) + 1;
-  game.spawnTimer -= dt;
+  game.gold -= selected.cost;
+  game.puddingCooldowns[game.selected] = selected.cannonCooldown;
+
+  const groundY = LANE_GROUND(lane);
+  const startX = CANNON_X;
+  const startY = LANE_Y(lane) - 10;
+  const targetX = WIDTH * 0.55 + Math.random() * 60;
+  const flightTime = 0.85;
+  const vx = (targetX - startX) / flightTime;
+  const vy = -280;
+
+  game.projectiles.push({
+    id: game.nextId++,
+    kind: game.selected,
+    lane,
+    x: startX,
+    y: startY,
+    vx,
+    vy,
+    radius: 14,
+    power: 0.7,
+  });
+  addText(game, startX + 30, startY - 20, `${selected.shortName}发射!`, selected.color);
+};
+
+const updateGame = (game: GameModel, dt: number) => {
+  if (game.isGameOver) {
+    game.floatingTexts.forEach((text) => { text.ttl -= dt; text.y -= 18 * dt; });
+    game.floatingTexts = game.floatingTexts.filter((text) => text.ttl > 0);
+    return;
+  }
+  if (game.paused) return;
+
+  const effectiveDt = dt * game.speed;
+  game.time += effectiveDt;
+  game.wave = Math.min(game.maxWave, Math.floor(game.time / 24) + 1);
+  game.spawnTimer -= effectiveDt;
   (Object.keys(game.puddingCooldowns) as PuddingKind[]).forEach((kind) => {
-    game.puddingCooldowns[kind] = Math.max(0, game.puddingCooldowns[kind] - dt);
+    game.puddingCooldowns[kind] = Math.max(0, game.puddingCooldowns[kind] - effectiveDt);
   });
 
   if (game.wave >= game.nextBossWave && !game.enemies.some((enemy) => enemy.kind === "boss")) {
@@ -832,61 +731,54 @@ const updateGame = (game: GameModel, charge: ChargeState, dt: number) => {
   }
 
   game.projectiles.forEach((projectile) => {
-    projectile.vy += GRAVITY * dt;
-    projectile.x += projectile.vx * dt;
-    projectile.y += projectile.vy * dt;
+    projectile.vy += GRAVITY * effectiveDt;
+    projectile.x += projectile.vx * effectiveDt;
+    projectile.y += projectile.vy * effectiveDt;
   });
 
   const remainingProjectiles: Projectile[] = [];
   game.projectiles.forEach((projectile) => {
+    const groundY = LANE_GROUND(projectile.lane);
     const hitEnemy = game.enemies.find(
-      (enemy) => distance(projectile.x, projectile.y, enemy.x, enemy.y) <= projectile.radius + enemy.radius,
+      (enemy) => enemy.lane === projectile.lane && distance(projectile.x, projectile.y, enemy.x, enemy.y) <= projectile.radius + enemy.radius,
     );
-
-    if (hitEnemy) {
-      applyProjectileSkill(game, projectile, hitEnemy);
-      return;
-    }
-
-    if (projectile.y >= GROUND_Y - 16 && projectile.vy > 0) {
-      if (projectile.x > KING.x + KING.width + 26 && projectile.x < WIDTH - 36) {
+    if (hitEnemy) { applyProjectileSkill(game, projectile, hitEnemy); return; }
+    if (projectile.y >= groundY - 12 && projectile.vy > 0) {
+      if (projectile.x > KING_X + KING_WIDTH + 26 && projectile.x < WIDTH - 30) {
         addTower(game, projectile);
       } else {
-        addText(game, projectile.x, GROUND_Y - 44, "这里放不下布丁", "#ffc2d1");
+        addText(game, projectile.x, groundY - 38, "这里放不下布丁", "#ffc2d1");
       }
       return;
     }
-
-    if (projectile.x < WIDTH + 120 && projectile.y < HEIGHT + 120) {
+    if (projectile.x < WIDTH + 100 && projectile.y < HEIGHT + 100) {
       remainingProjectiles.push(projectile);
     }
   });
   game.projectiles = remainingProjectiles;
 
-  game.slowZones.forEach((zone) => {
-    zone.ttl -= dt;
-  });
+  game.slowZones.forEach((zone) => { zone.ttl -= effectiveDt; });
   game.slowZones = game.slowZones.filter((zone) => zone.ttl > 0);
 
   game.towers.forEach((tower) => {
     const stats = getTowerStats(tower.ingredients);
-    tower.attackTimer -= dt;
-    tower.economyTimer -= dt;
-    tower.shieldTimer -= dt;
+    tower.attackTimer -= effectiveDt;
+    tower.economyTimer -= effectiveDt;
+    tower.shieldTimer -= effectiveDt;
 
     if (stats.attackCooldown > 0 && tower.attackTimer <= 0) {
       const target = game.enemies
-        .filter((enemy) => (!isFlyingEnemy(enemy) || stats.antiAir) && distance(tower.x, tower.y, enemy.x, enemy.y) <= stats.attackRange)
+        .filter((enemy) => enemy.lane === tower.lane && (!isFlyingEnemy(enemy) || stats.antiAir) && distance(tower.x, tower.y, enemy.x, enemy.y) <= stats.attackRange)
         .sort((a, b) => a.x - b.x)[0];
-
       if (target) {
         const dx = target.x - tower.x;
         const dy = target.y - tower.y;
         const length = Math.max(1, Math.hypot(dx, dy));
         game.towerBullets.push({
           id: game.nextId++,
+          lane: tower.lane,
           x: tower.x,
-          y: tower.y - 18,
+          y: tower.y - 14,
           vx: (dx / length) * 430,
           vy: (dy / length) * 430,
           damage: stats.bulletDamage,
@@ -905,69 +797,45 @@ const updateGame = (game: GameModel, charge: ChargeState, dt: number) => {
 
     if (stats.goldInterval > 0 && tower.economyTimer <= 0) {
       game.gold += stats.goldAmount;
-      addText(game, tower.x, tower.y - 34, `+${stats.goldAmount} 金币`, "#ffe6a7");
-
-      if (countIngredients(tower.ingredients).chocolate > 0) {
-        tower.hp = Math.min(tower.maxHp, tower.hp + 5);
-      }
-
+      addText(game, tower.x, tower.y - 28, `+${stats.goldAmount} 金币`, "#ffe6a7");
+      if (countIngredients(tower.ingredients).chocolate > 0) tower.hp = Math.min(tower.maxHp, tower.hp + 5);
       tower.economyTimer = stats.goldInterval;
     }
 
     if (stats.shieldInterval > 0 && tower.shieldTimer <= 0) {
       if (tower.shield < stats.shieldCap) {
         tower.shield += 1;
-        addText(game, tower.x, tower.y - 38, `护盾 ${tower.shield}/${stats.shieldCap}`, "#8de9ff");
+        addText(game, tower.x, tower.y - 32, `护盾 ${tower.shield}/${stats.shieldCap}`, "#8de9ff");
       }
       tower.shieldTimer = stats.shieldInterval;
     }
   });
 
   game.towerBullets.forEach((bullet) => {
-    bullet.x += bullet.vx * dt;
-    bullet.y += bullet.vy * dt;
+    bullet.x += bullet.vx * effectiveDt;
+    bullet.y += bullet.vy * effectiveDt;
   });
 
   const remainingBullets: TowerBullet[] = [];
   game.towerBullets.forEach((bullet) => {
     const target = game.enemies.find((enemy) => enemy.id === bullet.targetId);
-
-    if (!target) {
-      return;
-    }
-
+    if (!target) return;
     if (distance(bullet.x, bullet.y, target.x, target.y) <= target.radius + 8) {
       damageEnemy(game, target, bullet.damage, bullet.shieldBreak);
-
       if (bullet.splashRadius > 0) {
         game.enemies.forEach((enemy) => {
-          if (enemy.id !== target.id && distance(target.x, target.y, enemy.x, enemy.y) <= bullet.splashRadius + enemy.radius) {
+          if (enemy.lane === bullet.lane && enemy.id !== target.id && distance(target.x, target.y, enemy.x, enemy.y) <= bullet.splashRadius + enemy.radius) {
             damageEnemy(game, enemy, bullet.damage * 0.45, Math.max(1, bullet.shieldBreak * 0.72));
           }
         });
       }
-
       if (bullet.slowSeconds > 0) {
-        game.slowZones.push({
-          id: game.nextId++,
-          x: target.x,
-          y: GROUND_Y - 8,
-          radius: 72 + bullet.slowSeconds * 10,
-          ttl: bullet.slowSeconds,
-        });
+        game.slowZones.push({ id: game.nextId++, lane: bullet.lane, x: target.x, y: LANE_GROUND(bullet.lane) - 8, radius: 72 + bullet.slowSeconds * 10, ttl: bullet.slowSeconds });
       }
-
-      if (bullet.knockback > 0) {
-        target.x += bullet.knockback;
-      }
-
-      if (bullet.goldOnHit > 0) {
-        game.gold += bullet.goldOnHit;
-        addText(game, target.x, target.y - 46, `+${bullet.goldOnHit}`, "#ffe6a7");
-      }
+      if (bullet.knockback > 0) target.x += bullet.knockback;
+      if (bullet.goldOnHit > 0) { game.gold += bullet.goldOnHit; addText(game, target.x, target.y - 38, `+${bullet.goldOnHit}`, "#ffe6a7"); }
       return;
     }
-
     if (bullet.x > -30 && bullet.x < WIDTH + 30 && bullet.y > -30 && bullet.y < HEIGHT + 30) {
       remainingBullets.push(bullet);
     }
@@ -975,30 +843,19 @@ const updateGame = (game: GameModel, charge: ChargeState, dt: number) => {
   game.towerBullets = remainingBullets;
 
   game.enemies.forEach((enemy) => {
-    enemy.attackTimer -= dt;
+    enemy.attackTimer -= effectiveDt;
     const blockingTower = findBlockingTower(game, enemy);
-
     if (blockingTower) {
       const stats = getTowerStats(blockingTower.ingredients);
       enemy.x = blockingTower.x + stats.blockRadius + enemy.radius;
-
       if (enemy.attackTimer <= 0) {
         damageTower(game, blockingTower, getEnemyTowerDamage(enemy) * (1 - stats.demolitionGuard));
-
         if (enemy.kind === "demolisher") {
           blockingTower.shield = Math.max(0, blockingTower.shield - 1);
-          addText(
-            game,
-            blockingTower.x,
-            blockingTower.y - 58,
-            stats.demolitionGuard > 0 ? "壁垒抗拆!" : "拆迁重锤!",
-            stats.demolitionGuard > 0 ? "#8de9ff" : "#f4a261",
-          );
+          addText(game, blockingTower.x, blockingTower.y - 48, stats.demolitionGuard > 0 ? "壁垒抗拆!" : "拆迁重锤!", stats.demolitionGuard > 0 ? "#8de9ff" : "#f4a261");
         }
-
         enemy.attackTimer = getEnemyAttackCooldown(enemy.kind);
       }
-
       return;
     }
 
@@ -1007,10 +864,9 @@ const updateGame = (game: GameModel, charge: ChargeState, dt: number) => {
       enemy.attackTimer = enemy.kind === "witch" ? 1.95 : 2.75;
     }
 
-    enemy.x -= enemy.speed * getEnemySlowFactor(game, enemy) * dt;
-
+    enemy.x -= enemy.speed * getEnemySlowFactor(game, enemy) * effectiveDt;
     if (isFlyingEnemy(enemy)) {
-      enemy.y += Math.sin(game.time * 3 + enemy.id) * 10 * dt;
+      enemy.y += Math.sin(game.time * 3 + enemy.id) * 8 * effectiveDt;
     }
   });
 
@@ -1020,192 +876,154 @@ const updateGame = (game: GameModel, charge: ChargeState, dt: number) => {
       const reward = getEnemyReward(enemy.kind);
       game.gold += reward.gold;
       game.score += reward.score;
-      addText(game, enemy.x, enemy.y - 30, `击退 +${reward.gold}`, "#b8f7d4");
+      addText(game, enemy.x, enemy.y - 24, `击退 +${reward.gold}`, "#b8f7d4");
       return;
     }
-
-    if (enemy.x - enemy.radius <= KING.x + KING.width - 4) {
-      damageKing(game, enemy.damage, KING.x + KING.width - 8, enemy.y - 20);
+    if (enemy.x - enemy.radius <= KING_X + KING_WIDTH - 4) {
+      damageKing(game, enemy.damage, KING_X + KING_WIDTH - 8, enemy.y - 16);
       return;
     }
-
     enemiesAfterCombat.push(enemy);
   });
   game.enemies = enemiesAfterCombat;
 
   game.enemyShots.forEach((shot) => {
-    shot.vy += SHOT_GRAVITY * dt;
-    shot.x += shot.vx * dt;
-    shot.y += shot.vy * dt;
+    shot.vy += SHOT_GRAVITY * effectiveDt;
+    shot.x += shot.vx * effectiveDt;
+    shot.y += shot.vy * effectiveDt;
   });
 
   const remainingShots: EnemyShot[] = [];
   game.enemyShots.forEach((shot) => {
-    const tower = game.towers.find((candidate) => distance(shot.x, shot.y, candidate.x, candidate.y - 12) <= 24);
-    if (tower) {
-      damageTower(game, tower, shot.damage);
-      return;
-    }
-
-    const hitKing =
-      shot.x >= KING.x + 12 &&
-      shot.x <= KING.x + KING.width - 8 &&
-      shot.y >= KING.y + 4 &&
-      shot.y <= KING.y + KING.height;
-    if (hitKing) {
-      damageKing(game, shot.damage, shot.x, shot.y - 18);
-      return;
-    }
-
-    if (shot.x > -60 && shot.x < WIDTH + 80 && shot.y < HEIGHT + 80) {
-      remainingShots.push(shot);
-    }
+    const tower = game.towers.find((candidate) => candidate.lane === shot.lane && distance(shot.x, shot.y, candidate.x, candidate.y - 10) <= 22);
+    if (tower) { damageTower(game, tower, shot.damage); return; }
+    const kingY = LANE_Y(shot.lane);
+    const hitKing = shot.x >= KING_X + 10 && shot.x <= KING_X + KING_WIDTH - 8 && Math.abs(shot.y - kingY) < 50;
+    if (hitKing) { damageKing(game, shot.damage, shot.x, shot.y - 14); return; }
+    if (shot.x > -60 && shot.x < WIDTH + 80 && shot.y < HEIGHT + 80) remainingShots.push(shot);
   });
   game.enemyShots = remainingShots;
 
   game.towers = game.towers.filter((tower) => {
-    if (tower.hp > 0) {
-      return true;
-    }
-
-    addText(game, tower.x, tower.y - 28, "布丁被吃掉了", "#ff8fab");
+    if (tower.hp > 0) return true;
+    addText(game, tower.x, tower.y - 22, "布丁被吃掉了", "#ff8fab");
     return false;
   });
 
-  game.floatingTexts.forEach((text) => {
-    text.ttl -= dt;
-    text.y -= 24 * dt;
-  });
+  game.floatingTexts.forEach((text) => { text.ttl -= effectiveDt; text.y -= 20 * effectiveDt; });
   game.floatingTexts = game.floatingTexts.filter((text) => text.ttl > 0);
-
-  if (charge.active) {
-    getChargeRatio(charge);
-  }
 };
 
-const firePudding = (game: GameModel, target: { x: number; y: number }) => {
-  if (game.isGameOver) {
-    return;
-  }
-
-  const selected = PUDDINGS[game.selected];
-  if (game.gold < selected.cost) {
-    addText(game, CANNON.x + 16, CANNON.y - 58, "金币不足", "#ff8fab");
-    return;
-  }
-
-  if (game.puddingCooldowns[game.selected] > 0) {
-    addText(game, CANNON.x + 16, CANNON.y - 58, `${selected.shortName}冷却中`, "#ffc2d1");
-    return;
-  }
-
-  const shot = calculateShot(target);
-  game.gold -= selected.cost;
-  game.puddingCooldowns[game.selected] = selected.cannonCooldown;
-  game.projectiles.push({
-    id: game.nextId++,
-    kind: game.selected,
-    x: SHOT_ORIGIN.x,
-    y: SHOT_ORIGIN.y,
-    vx: shot.vx,
-    vy: shot.vy,
-    radius: 16,
-    power: shot.power,
-  });
-  addText(game, SHOT_ORIGIN.x, CANNON.y - 48, `${selected.shortName}发射!`, selected.color);
-};
+// ==================== DRAWING ====================
 
 const drawBackground = (ctx: CanvasRenderingContext2D) => {
   const sky = ctx.createLinearGradient(0, 0, 0, HEIGHT);
-  sky.addColorStop(0, "#160d2f");
-  sky.addColorStop(0.5, "#2d1748");
+  sky.addColorStop(0, "#1a0f2e");
+  sky.addColorStop(0.3, "#2d1748");
   sky.addColorStop(1, "#120a1d");
   ctx.fillStyle = sky;
   ctx.fillRect(0, 0, WIDTH, HEIGHT);
 
-  ctx.fillStyle = "rgba(255, 220, 140, 0.86)";
+  ctx.fillStyle = "rgba(255, 220, 140, 0.78)";
   ctx.beginPath();
-  ctx.arc(800, 88, 42, 0, Math.PI * 2);
+  ctx.arc(WIDTH - 80, 50, 28, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.fillStyle = "rgba(26, 15, 46, 0.88)";
+  ctx.beginPath();
+  ctx.arc(WIDTH - 92, 42, 27, 0, Math.PI * 2);
   ctx.fill();
 
-  ctx.fillStyle = "rgba(22, 13, 47, 0.9)";
-  ctx.beginPath();
-  ctx.arc(782, 76, 41, 0, Math.PI * 2);
-  ctx.fill();
-
-  ctx.fillStyle = "rgba(255, 255, 255, 0.55)";
-  [88, 256, 402, 622, 884].forEach((x, index) => {
+  ctx.fillStyle = "rgba(255, 255, 255, 0.5)";
+  [88, 200, 370, 560, 730, 900].forEach((x, index) => {
     ctx.beginPath();
-    ctx.arc(x, 58 + (index % 3) * 38, 1.6 + (index % 2), 0, Math.PI * 2);
+    ctx.arc(x, 20 + (index % 3) * 25, 1.2 + (index % 2), 0, Math.PI * 2);
     ctx.fill();
   });
-
-  ctx.fillStyle = "#21102f";
-  ctx.beginPath();
-  ctx.moveTo(0, GROUND_Y);
-  ctx.lineTo(120, 318);
-  ctx.lineTo(230, GROUND_Y);
-  ctx.lineTo(0, GROUND_Y);
-  ctx.fill();
-
-  ctx.fillStyle = "#2f1642";
-  ctx.beginPath();
-  ctx.moveTo(190, GROUND_Y);
-  ctx.lineTo(360, 282);
-  ctx.lineTo(560, GROUND_Y);
-  ctx.fill();
-
-  ctx.fillStyle = "#3b2149";
-  ctx.fillRect(0, GROUND_Y, WIDTH, HEIGHT - GROUND_Y);
-
-  const ground = ctx.createLinearGradient(0, GROUND_Y, 0, HEIGHT);
-  ground.addColorStop(0, "#6f3a32");
-  ground.addColorStop(1, "#2f1a26");
-  ctx.fillStyle = ground;
-  ctx.fillRect(0, GROUND_Y, WIDTH, HEIGHT - GROUND_Y);
-
-  ctx.strokeStyle = "rgba(255, 182, 90, 0.35)";
-  ctx.lineWidth = 2;
-  ctx.beginPath();
-  ctx.moveTo(KING.x + KING.width + 24, GROUND_Y + 2);
-  ctx.lineTo(WIDTH - 34, GROUND_Y + 2);
-  ctx.stroke();
-
-  ctx.fillStyle = "#ff8f3d";
-  drawPumpkin(ctx, 540, GROUND_Y - 6, 30);
-  drawPumpkin(ctx, 880, GROUND_Y - 7, 24);
 };
 
-const drawPumpkin = (ctx: CanvasRenderingContext2D, x: number, y: number, size: number) => {
-  ctx.save();
-  ctx.fillStyle = "#e66b2e";
+const drawLanes = (ctx: CanvasRenderingContext2D) => {
+  for (let i = 0; i < NUM_LANES; i++) {
+    const laneTop = LANE_TOP + i * LANE_HEIGHT;
+    const groundY = LANE_GROUND(i);
+
+    ctx.fillStyle = i % 2 === 0 ? "rgba(60, 30, 80, 0.35)" : "rgba(40, 20, 60, 0.35)";
+    ctx.fillRect(0, laneTop, WIDTH, LANE_HEIGHT);
+
+    const ground = ctx.createLinearGradient(0, groundY - 10, 0, laneTop + LANE_HEIGHT);
+    ground.addColorStop(0, "rgba(111, 58, 50, 0.6)");
+    ground.addColorStop(1, "rgba(47, 26, 38, 0.6)");
+    ctx.fillStyle = ground;
+    ctx.fillRect(0, groundY - 10, WIDTH, LANE_HEIGHT - (groundY - laneTop) + 10);
+
+    ctx.strokeStyle = "rgba(255, 182, 90, 0.2)";
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.moveTo(KING_X + KING_WIDTH + 20, groundY);
+    ctx.lineTo(WIDTH - 20, groundY);
+    ctx.stroke();
+
+    ctx.strokeStyle = "rgba(255, 255, 255, 0.06)";
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.moveTo(0, laneTop);
+    ctx.lineTo(WIDTH, laneTop);
+    ctx.stroke();
+  }
+};
+
+const drawKing = (ctx: CanvasRenderingContext2D, hp: number) => {
+  for (let i = 0; i < NUM_LANES; i++) {
+    const cy = LANE_Y(i);
+    const kx = KING_X + KING_WIDTH / 2;
+
+    drawPuddingBlob(ctx, kx, cy + 10, 80, 60, "#ffd166", "#c7802f");
+
+    ctx.fillStyle = "#f8c34a";
+    ctx.beginPath();
+    ctx.moveTo(kx - 22, cy - 18);
+    ctx.lineTo(kx - 10, cy - 2);
+    ctx.lineTo(kx, cy - 22);
+    ctx.lineTo(kx + 10, cy - 2);
+    ctx.lineTo(kx + 22, cy - 18);
+    ctx.lineTo(kx + 25, cy + 2);
+    ctx.lineTo(kx - 25, cy + 2);
+    ctx.closePath();
+    ctx.fill();
+
+    ctx.fillStyle = "#40230e";
+    ctx.beginPath();
+    ctx.arc(kx - 8, cy + 14, 3.5, 0, Math.PI * 2);
+    ctx.arc(kx + 8, cy + 14, 3.5, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.strokeStyle = "#40230e";
+    ctx.lineWidth = 2.5;
+    ctx.beginPath();
+    ctx.arc(kx, cy + 24, 12, 0.15, Math.PI - 0.15);
+    ctx.stroke();
+  }
+
+  const barX = 16;
+  const barY = 18;
+  const barW = 140;
+  const barH = 16;
+  ctx.fillStyle = "rgba(0,0,0,0.5)";
   ctx.beginPath();
-  ctx.ellipse(x - size * 0.25, y, size * 0.32, size * 0.42, 0, 0, Math.PI * 2);
-  ctx.ellipse(x + size * 0.25, y, size * 0.32, size * 0.42, 0, 0, Math.PI * 2);
-  ctx.ellipse(x, y, size * 0.38, size * 0.46, 0, 0, Math.PI * 2);
+  ctx.roundRect(barX, barY, barW, barH, 8);
   ctx.fill();
-  ctx.fillStyle = "#1b1028";
+  ctx.fillStyle = hp > 40 ? "#8df7a4" : "#ff6b6b";
   ctx.beginPath();
-  ctx.moveTo(x - 10, y - 4);
-  ctx.lineTo(x - 2, y - 4);
-  ctx.lineTo(x - 6, y + 3);
+  ctx.roundRect(barX, barY, barW * (hp / KING_MAX_HP), barH, 8);
   ctx.fill();
-  ctx.beginPath();
-  ctx.moveTo(x + 10, y - 4);
-  ctx.lineTo(x + 2, y - 4);
-  ctx.lineTo(x + 6, y + 3);
-  ctx.fill();
-  ctx.restore();
+
+  ctx.fillStyle = "#fff8e8";
+  ctx.font = "700 11px sans-serif";
+  ctx.textAlign = "left";
+  ctx.fillText(`♥ ${Math.ceil(hp)}/${KING_MAX_HP}`, barX + 6, barY + 12);
 };
 
 const drawPuddingBlob = (
   ctx: CanvasRenderingContext2D,
-  x: number,
-  y: number,
-  width: number,
-  height: number,
-  color: string,
-  accent: string,
+  x: number, y: number, width: number, height: number, color: string, accent: string,
 ) => {
   ctx.save();
   const gradient = ctx.createLinearGradient(x, y - height, x, y + height);
@@ -1216,109 +1034,33 @@ const drawPuddingBlob = (
   ctx.beginPath();
   ctx.ellipse(x, y, width / 2, height / 2, 0, 0, Math.PI * 2);
   ctx.fill();
-  ctx.fillStyle = "rgba(255,255,255,0.5)";
+  ctx.fillStyle = "rgba(255,255,255,0.4)";
   ctx.beginPath();
-  ctx.ellipse(x - width * 0.14, y - height * 0.18, width * 0.12, height * 0.08, -0.35, 0, Math.PI * 2);
+  ctx.ellipse(x - width * 0.14, y - height * 0.18, width * 0.1, height * 0.07, -0.35, 0, Math.PI * 2);
   ctx.fill();
   ctx.restore();
 };
 
-const drawKing = (ctx: CanvasRenderingContext2D, hp: number) => {
-  drawPuddingBlob(ctx, KING.x + KING.width / 2, KING.y + 50, 118, 88, "#ffd166", "#c7802f");
-  ctx.fillStyle = "#f8c34a";
-  ctx.beginPath();
-  ctx.moveTo(KING.x + 35, KING.y + 2);
-  ctx.lineTo(KING.x + 52, KING.y + 30);
-  ctx.lineTo(KING.x + 69, KING.y + 2);
-  ctx.lineTo(KING.x + 86, KING.y + 30);
-  ctx.lineTo(KING.x + 104, KING.y + 2);
-  ctx.lineTo(KING.x + 110, KING.y + 38);
-  ctx.lineTo(KING.x + 30, KING.y + 38);
-  ctx.closePath();
-  ctx.fill();
-  ctx.fillStyle = "#40230e";
-  ctx.beginPath();
-  ctx.arc(KING.x + 58, KING.y + 50, 5, 0, Math.PI * 2);
-  ctx.arc(KING.x + 91, KING.y + 50, 5, 0, Math.PI * 2);
-  ctx.fill();
-  ctx.strokeStyle = "#40230e";
-  ctx.lineWidth = 4;
-  ctx.beginPath();
-  ctx.arc(KING.x + 75, KING.y + 67, 18, 0.15, Math.PI - 0.15);
-  ctx.stroke();
+const drawCannon = (ctx: CanvasRenderingContext2D, lane: number, selected: PuddingKind) => {
+  const cx = CANNON_X;
+  const cy = LANE_Y(lane);
 
-  ctx.fillStyle = "rgba(0,0,0,0.45)";
-  ctx.fillRect(KING.x + 6, KING.y - 20, KING.width - 12, 11);
-  ctx.fillStyle = hp > 40 ? "#8df7a4" : "#ff6b6b";
-  ctx.fillRect(KING.x + 6, KING.y - 20, (KING.width - 12) * (hp / KING.maxHp), 11);
-};
-
-const drawPlayer = (ctx: CanvasRenderingContext2D, selected: PuddingKind) => {
   ctx.save();
-  ctx.fillStyle = "#ffe6a7";
+  ctx.fillStyle = "#3b2149";
   ctx.beginPath();
-  ctx.arc(CANNON.x - 28, CANNON.y + 8, 22, 0, Math.PI * 2);
-  ctx.fill();
-  ctx.fillStyle = "#3f263f";
-  ctx.fillRect(CANNON.x - 43, CANNON.y + 28, 30, 48);
-  ctx.fillStyle = "#ffc2d1";
-  ctx.beginPath();
-  ctx.arc(CANNON.x - 35, CANNON.y + 4, 3, 0, Math.PI * 2);
-  ctx.arc(CANNON.x - 22, CANNON.y + 4, 3, 0, Math.PI * 2);
+  ctx.roundRect(cx - 16, cy - 20, 60, 40, 8);
   ctx.fill();
 
-  ctx.translate(CANNON.x, CANNON.y);
-  ctx.rotate(-0.2);
   ctx.fillStyle = "#55405f";
-  ctx.fillRect(0, -18, 86, 32);
+  ctx.fillRect(cx + 30, cy - 10, 30, 20);
+  ctx.fillStyle = "#2c183a";
+  ctx.fillRect(cx + 50, cy - 7, 14, 14);
+
   ctx.fillStyle = PUDDINGS[selected].color;
   ctx.beginPath();
-  ctx.arc(14, -2, 14, 0, Math.PI * 2);
+  ctx.arc(cx + 4, cy, 12, 0, Math.PI * 2);
   ctx.fill();
-  ctx.fillStyle = "#2c183a";
-  ctx.fillRect(72, -12, 28, 20);
-  ctx.restore();
-};
 
-const drawTrajectory = (ctx: CanvasRenderingContext2D, charge: ChargeState) => {
-  if (!charge.active) {
-    return;
-  }
-
-  const shot = calculateShot(charge.target);
-  let x = SHOT_ORIGIN.x;
-  let y = SHOT_ORIGIN.y;
-  let vx = shot.vx;
-  let vy = shot.vy;
-
-  ctx.save();
-  ctx.strokeStyle = "rgba(255, 248, 232, 0.32)";
-  ctx.lineWidth = 1.5;
-  ctx.setLineDash([8, 8]);
-  ctx.beginPath();
-  ctx.moveTo(SHOT_ORIGIN.x, SHOT_ORIGIN.y);
-  ctx.lineTo(shot.x, shot.y);
-  ctx.stroke();
-  ctx.setLineDash([]);
-
-  ctx.fillStyle = "rgba(255, 255, 255, 0.72)";
-  for (let i = 0; i < 32; i += 1) {
-    x += vx * 0.055;
-    vy += GRAVITY * 0.055;
-    y += vy * 0.055;
-    if (y > GROUND_Y + 12 || x > WIDTH) {
-      break;
-    }
-    ctx.beginPath();
-    ctx.arc(x, y, Math.max(2, 5 - i * 0.12), 0, Math.PI * 2);
-    ctx.fill();
-  }
-
-  ctx.strokeStyle = "#ffca7a";
-  ctx.lineWidth = 2;
-  ctx.beginPath();
-  ctx.arc(shot.x, shot.y, 12, 0, Math.PI * 2);
-  ctx.stroke();
   ctx.restore();
 };
 
@@ -1327,115 +1069,106 @@ const drawEnemy = (ctx: CanvasRenderingContext2D, enemy: Enemy, slowed: boolean)
   const info = ENEMIES[enemy.kind];
   ctx.fillStyle = slowed ? "#8de9ff" : info.color;
   ctx.beginPath();
-  ctx.arc(enemy.x, enemy.y - 8, enemy.radius, Math.PI, 0);
-  ctx.lineTo(enemy.x + enemy.radius, enemy.y + 18);
+  ctx.arc(enemy.x, enemy.y - 6, enemy.radius, Math.PI, 0);
+  ctx.lineTo(enemy.x + enemy.radius, enemy.y + 14);
   for (let i = 0; i < 3; i += 1) {
     ctx.quadraticCurveTo(
       enemy.x + enemy.radius - i * enemy.radius * 0.65,
-      enemy.y + 30,
+      enemy.y + 22,
       enemy.x + enemy.radius - (i + 0.5) * enemy.radius * 0.65,
-      enemy.y + 18,
+      enemy.y + 14,
     );
   }
-  ctx.lineTo(enemy.x - enemy.radius, enemy.y + 18);
+  ctx.lineTo(enemy.x - enemy.radius, enemy.y + 14);
   ctx.closePath();
   ctx.fill();
+
   ctx.fillStyle = "#251634";
   ctx.beginPath();
-  ctx.arc(enemy.x - 8, enemy.y - 9, 3.5, 0, Math.PI * 2);
-  ctx.arc(enemy.x + 8, enemy.y - 9, 3.5, 0, Math.PI * 2);
+  ctx.arc(enemy.x - 6, enemy.y - 7, 3, 0, Math.PI * 2);
+  ctx.arc(enemy.x + 6, enemy.y - 7, 3, 0, Math.PI * 2);
   ctx.fill();
 
   if (enemy.kind === "boss") {
     ctx.fillStyle = "#ffca7a";
     ctx.beginPath();
-    ctx.moveTo(enemy.x - 28, enemy.y - 54);
-    ctx.lineTo(enemy.x - 8, enemy.y - 28);
-    ctx.lineTo(enemy.x, enemy.y - 58);
-    ctx.lineTo(enemy.x + 8, enemy.y - 28);
-    ctx.lineTo(enemy.x + 28, enemy.y - 54);
-    ctx.lineTo(enemy.x + 22, enemy.y - 20);
-    ctx.lineTo(enemy.x - 22, enemy.y - 20);
+    ctx.moveTo(enemy.x - 22, enemy.y - 42);
+    ctx.lineTo(enemy.x - 6, enemy.y - 22);
+    ctx.lineTo(enemy.x, enemy.y - 46);
+    ctx.lineTo(enemy.x + 6, enemy.y - 22);
+    ctx.lineTo(enemy.x + 22, enemy.y - 42);
+    ctx.lineTo(enemy.x + 18, enemy.y - 16);
+    ctx.lineTo(enemy.x - 18, enemy.y - 16);
     ctx.closePath();
     ctx.fill();
-    ctx.strokeStyle = "#2c183a";
-    ctx.lineWidth = 4;
-    ctx.beginPath();
-    ctx.arc(enemy.x, enemy.y + 2, 18, 0.15, Math.PI - 0.15);
-    ctx.stroke();
   }
 
   if (enemy.kind === "elite") {
     ctx.strokeStyle = "#ff8fab";
-    ctx.lineWidth = 3;
+    ctx.lineWidth = 2.5;
     ctx.beginPath();
-    ctx.moveTo(enemy.x - 12, enemy.y - 24);
-    ctx.lineTo(enemy.x - 24, enemy.y - 38);
-    ctx.moveTo(enemy.x + 12, enemy.y - 24);
-    ctx.lineTo(enemy.x + 24, enemy.y - 38);
+    ctx.moveTo(enemy.x - 10, enemy.y - 20);
+    ctx.lineTo(enemy.x - 18, enemy.y - 30);
+    ctx.moveTo(enemy.x + 10, enemy.y - 20);
+    ctx.lineTo(enemy.x + 18, enemy.y - 30);
     ctx.stroke();
   }
 
   if (enemy.kind === "armored") {
     ctx.strokeStyle = "#f6f1ff";
-    ctx.lineWidth = 5;
+    ctx.lineWidth = 4;
     ctx.beginPath();
-    ctx.arc(enemy.x, enemy.y - 5, enemy.radius + 6, Math.PI * 0.95, Math.PI * 2.05);
+    ctx.arc(enemy.x, enemy.y - 4, enemy.radius + 5, Math.PI * 0.95, Math.PI * 2.05);
     ctx.stroke();
   }
 
   if (enemy.kind === "demolisher") {
     ctx.strokeStyle = "#ffd166";
-    ctx.lineWidth = 5;
+    ctx.lineWidth = 4;
     ctx.beginPath();
-    ctx.arc(enemy.x, enemy.y - 6, enemy.radius + 8, Math.PI * 0.82, Math.PI * 2.18);
+    ctx.arc(enemy.x, enemy.y - 5, enemy.radius + 6, Math.PI * 0.82, Math.PI * 2.18);
     ctx.stroke();
     ctx.fillStyle = "#3b2149";
-    ctx.fillRect(enemy.x + 18, enemy.y - 12, 9, 38);
+    ctx.fillRect(enemy.x + 14, enemy.y - 10, 7, 30);
     ctx.fillStyle = "#f4a261";
     ctx.beginPath();
-    ctx.arc(enemy.x + 22, enemy.y + 34, 12, 0, Math.PI * 2);
+    ctx.arc(enemy.x + 18, enemy.y + 26, 9, 0, Math.PI * 2);
     ctx.fill();
   }
 
   if (enemy.kind === "flying") {
-    ctx.fillStyle = "rgba(205, 180, 219, 0.82)";
+    ctx.fillStyle = "rgba(205, 180, 219, 0.78)";
     ctx.beginPath();
-    ctx.moveTo(enemy.x - 10, enemy.y - 22);
-    ctx.quadraticCurveTo(enemy.x - 52, enemy.y - 48, enemy.x - 34, enemy.y - 4);
-    ctx.quadraticCurveTo(enemy.x - 24, enemy.y - 18, enemy.x - 10, enemy.y - 8);
-    ctx.moveTo(enemy.x + 10, enemy.y - 22);
-    ctx.quadraticCurveTo(enemy.x + 52, enemy.y - 48, enemy.x + 34, enemy.y - 4);
-    ctx.quadraticCurveTo(enemy.x + 24, enemy.y - 18, enemy.x + 10, enemy.y - 8);
+    ctx.moveTo(enemy.x - 8, enemy.y - 16);
+    ctx.quadraticCurveTo(enemy.x - 38, enemy.y - 36, enemy.x - 26, enemy.y - 2);
+    ctx.quadraticCurveTo(enemy.x - 18, enemy.y - 12, enemy.x - 8, enemy.y - 6);
+    ctx.moveTo(enemy.x + 8, enemy.y - 16);
+    ctx.quadraticCurveTo(enemy.x + 38, enemy.y - 36, enemy.x + 26, enemy.y - 2);
+    ctx.quadraticCurveTo(enemy.x + 18, enemy.y - 12, enemy.x + 8, enemy.y - 6);
     ctx.fill();
-    ctx.strokeStyle = "rgba(255, 248, 232, 0.3)";
-    ctx.beginPath();
-    ctx.moveTo(enemy.x - 34, enemy.y + 30);
-    ctx.quadraticCurveTo(enemy.x - 4, GROUND_Y - 30, enemy.x + 22, GROUND_Y - 8);
-    ctx.stroke();
   }
 
   if (enemy.kind === "witch") {
     ctx.fillStyle = "#35204c";
     ctx.beginPath();
-    ctx.moveTo(enemy.x - 24, enemy.y - 30);
-    ctx.lineTo(enemy.x, enemy.y - 64);
-    ctx.lineTo(enemy.x + 24, enemy.y - 30);
+    ctx.moveTo(enemy.x - 18, enemy.y - 24);
+    ctx.lineTo(enemy.x, enemy.y - 50);
+    ctx.lineTo(enemy.x + 18, enemy.y - 24);
     ctx.closePath();
     ctx.fill();
-    ctx.fillRect(enemy.x - 28, enemy.y - 31, 56, 7);
+    ctx.fillRect(enemy.x - 22, enemy.y - 25, 44, 5);
   }
 
   ctx.fillStyle = "rgba(0, 0, 0, 0.45)";
-  ctx.fillRect(enemy.x - enemy.radius, enemy.y - enemy.radius - 18, enemy.radius * 2, 6);
+  ctx.fillRect(enemy.x - enemy.radius, enemy.y - enemy.radius - 14, enemy.radius * 2, 5);
   ctx.fillStyle = "#ff6b6b";
-  ctx.fillRect(enemy.x - enemy.radius, enemy.y - enemy.radius - 18, enemy.radius * 2 * (enemy.hp / enemy.maxHp), 6);
+  ctx.fillRect(enemy.x - enemy.radius, enemy.y - enemy.radius - 14, enemy.radius * 2 * (enemy.hp / enemy.maxHp), 5);
 
   if (enemy.maxShield > 0) {
     ctx.fillStyle = "rgba(0, 0, 0, 0.45)";
-    ctx.fillRect(enemy.x - enemy.radius, enemy.y - enemy.radius - 27, enemy.radius * 2, 5);
+    ctx.fillRect(enemy.x - enemy.radius, enemy.y - enemy.radius - 21, enemy.radius * 2, 4);
     ctx.fillStyle = "#8de9ff";
-    ctx.fillRect(enemy.x - enemy.radius, enemy.y - enemy.radius - 27, enemy.radius * 2 * (enemy.shield / enemy.maxShield), 5);
+    ctx.fillRect(enemy.x - enemy.radius, enemy.y - enemy.radius - 21, enemy.radius * 2 * (enemy.shield / enemy.maxShield), 4);
   }
 
   ctx.restore();
@@ -1445,101 +1178,136 @@ const drawTower = (ctx: CanvasRenderingContext2D, tower: Tower) => {
   const stats = getTowerStats(tower.ingredients);
   const colors = getTowerColors(tower);
   const level = tower.ingredients.length;
-  const width = 44 + level * 6;
-  const height = 38 + level * 5;
+  const width = 36 + level * 5;
+  const height = 30 + level * 4;
 
   drawPuddingBlob(ctx, tower.x, tower.y, width, height, colors.color, colors.accent);
   ctx.fillStyle = "#251634";
   ctx.beginPath();
-  ctx.arc(tower.x - 9, tower.y - 4, 3, 0, Math.PI * 2);
-  ctx.arc(tower.x + 9, tower.y - 4, 3, 0, Math.PI * 2);
+  ctx.arc(tower.x - 7, tower.y - 3, 2.5, 0, Math.PI * 2);
+  ctx.arc(tower.x + 7, tower.y - 3, 2.5, 0, Math.PI * 2);
   ctx.fill();
 
-  if (stats.attackRange > 0) {
-    ctx.strokeStyle = "rgba(255, 209, 102, 0.2)";
-    ctx.beginPath();
-    ctx.arc(tower.x, tower.y, stats.attackRange, 0, Math.PI * 2);
-    ctx.stroke();
-  }
-
-  if (stats.auraSlowRadius > 0) {
-    ctx.strokeStyle = "rgba(141, 233, 255, 0.2)";
-    ctx.beginPath();
-    ctx.arc(tower.x, tower.y, stats.auraSlowRadius, 0, Math.PI * 2);
-    ctx.stroke();
-  }
-
   if (tower.shield > 0) {
-    ctx.strokeStyle = "rgba(141, 233, 255, 0.72)";
-    ctx.lineWidth = 2 + tower.shield;
+    ctx.strokeStyle = "rgba(141, 233, 255, 0.65)";
+    ctx.lineWidth = 1.5 + tower.shield;
     ctx.beginPath();
-    ctx.arc(tower.x, tower.y, 30 + tower.shield * 4, 0, Math.PI * 2);
+    ctx.arc(tower.x, tower.y, 22 + tower.shield * 3, 0, Math.PI * 2);
     ctx.stroke();
   }
 
-  ctx.strokeStyle = "rgba(255, 255, 255, 0.14)";
-  ctx.beginPath();
-  ctx.ellipse(tower.x, tower.y + 16, stats.blockRadius, 10, 0, 0, Math.PI * 2);
-  ctx.stroke();
-
-  ctx.font = "700 10px sans-serif";
+  ctx.font = "700 9px sans-serif";
   ctx.textAlign = "center";
   ctx.fillStyle = "#fff8e8";
-  ctx.fillText(getTowerLabel(tower), tower.x, tower.y - height / 2 - 8);
+  ctx.fillText(getTowerLabel(tower), tower.x, tower.y - height / 2 - 6);
 
   tower.ingredients.forEach((kind, index) => {
     ctx.fillStyle = PUDDINGS[kind].color;
     ctx.beginPath();
-    ctx.arc(tower.x - (tower.ingredients.length - 1) * 6 + index * 12, tower.y + height / 2 + 12, 4, 0, Math.PI * 2);
+    ctx.arc(tower.x - (tower.ingredients.length - 1) * 5 + index * 10, tower.y + height / 2 + 8, 3, 0, Math.PI * 2);
     ctx.fill();
   });
 
   ctx.fillStyle = "rgba(0,0,0,0.45)";
-  ctx.fillRect(tower.x - 24, tower.y + 30, 48, 5);
+  ctx.fillRect(tower.x - 20, tower.y + 22, 40, 4);
   ctx.fillStyle = "#8df7a4";
-  ctx.fillRect(tower.x - 24, tower.y + 30, 48 * (tower.hp / tower.maxHp), 5);
+  ctx.fillRect(tower.x - 20, tower.y + 22, 40 * (tower.hp / tower.maxHp), 4);
 };
 
-const drawGame = (canvas: HTMLCanvasElement, game: GameModel, charge: ChargeState) => {
-  const ctx = canvas.getContext("2d");
-  if (!ctx) {
-    return;
+const drawHUD = (ctx: CanvasRenderingContext2D, game: GameModel) => {
+  ctx.fillStyle = "rgba(0,0,0,0.55)";
+  ctx.beginPath();
+  ctx.roundRect(WIDTH / 2 - 80, 6, 160, 30, 15);
+  ctx.fill();
+  ctx.fillStyle = "#fff8e8";
+  ctx.font = "800 14px sans-serif";
+  ctx.textAlign = "center";
+  ctx.fillText(`WAVE ${game.wave} / ${game.maxWave}`, WIDTH / 2, 26);
+
+  ctx.fillStyle = "rgba(0,0,0,0.55)";
+  ctx.beginPath();
+  ctx.roundRect(WIDTH - 110, 6, 100, 30, 15);
+  ctx.fill();
+  ctx.fillStyle = "#ffd166";
+  ctx.font = "700 13px sans-serif";
+  ctx.textAlign = "center";
+  ctx.fillText(`⚡ ${Math.floor(game.gold)}`, WIDTH - 60, 26);
+};
+
+const drawLaneButtons = (ctx: CanvasRenderingContext2D, game: GameModel, hoveredLane: number) => {
+  for (let i = 0; i < NUM_LANES; i++) {
+    const cy = LANE_Y(i);
+    const btnX = CANNON_X - 30;
+    const btnY = cy - 28;
+    const btnW = 28;
+    const btnH = 56;
+
+    const isHovered = hoveredLane === i;
+    const canFire = game.gold >= PUDDINGS[game.selected].cost && game.puddingCooldowns[game.selected] <= 0;
+
+    ctx.fillStyle = isHovered && canFire
+      ? "rgba(255, 209, 102, 0.35)"
+      : "rgba(255, 255, 255, 0.08)";
+    ctx.beginPath();
+    ctx.roundRect(btnX, btnY, btnW, btnH, 8);
+    ctx.fill();
+
+    ctx.strokeStyle = isHovered && canFire ? "#ffd166" : "rgba(255, 255, 255, 0.2)";
+    ctx.lineWidth = isHovered ? 2 : 1;
+    ctx.beginPath();
+    ctx.roundRect(btnX, btnY, btnW, btnH, 8);
+    ctx.stroke();
+
+    ctx.fillStyle = canFire ? "#ffd166" : "rgba(255,255,255,0.4)";
+    ctx.font = "800 16px sans-serif";
+    ctx.textAlign = "center";
+    ctx.fillText("▶", btnX + btnW / 2, cy + 5);
   }
+};
+
+const drawGame = (canvas: HTMLCanvasElement, game: GameModel, hoveredLane: number) => {
+  const ctx = canvas.getContext("2d");
+  if (!ctx) return;
 
   ctx.clearRect(0, 0, WIDTH, HEIGHT);
   drawBackground(ctx);
+  drawLanes(ctx);
 
   game.slowZones.forEach((zone) => {
-    ctx.fillStyle = `rgba(96, 55, 42, ${0.22 + zone.ttl * 0.03})`;
+    ctx.fillStyle = `rgba(96, 55, 42, ${0.2 + zone.ttl * 0.03})`;
     ctx.beginPath();
-    ctx.ellipse(zone.x, zone.y + 8, zone.radius, 28, 0, 0, Math.PI * 2);
+    ctx.ellipse(zone.x, zone.y + 6, zone.radius, 22, 0, 0, Math.PI * 2);
     ctx.fill();
-    ctx.strokeStyle = "rgba(192, 132, 87, 0.7)";
+    ctx.strokeStyle = "rgba(192, 132, 87, 0.6)";
     ctx.stroke();
   });
 
   drawKing(ctx, game.kingHp);
-  drawPlayer(ctx, game.selected);
-  drawTrajectory(ctx, charge);
+
+  for (let i = 0; i < NUM_LANES; i++) {
+    drawCannon(ctx, i, game.selected);
+  }
+
+  drawLaneButtons(ctx, game, hoveredLane);
 
   game.towers.forEach((tower) => drawTower(ctx, tower));
 
   game.projectiles.forEach((projectile) => {
     const info = PUDDINGS[projectile.kind];
-    drawPuddingBlob(ctx, projectile.x, projectile.y, projectile.radius * 2, projectile.radius * 1.7, info.color, info.accent);
+    drawPuddingBlob(ctx, projectile.x, projectile.y, projectile.radius * 2, projectile.radius * 1.6, info.color, info.accent);
   });
 
   game.towerBullets.forEach((bullet) => {
     ctx.fillStyle = "#ffd166";
     ctx.beginPath();
-    ctx.arc(bullet.x, bullet.y, 6, 0, Math.PI * 2);
+    ctx.arc(bullet.x, bullet.y, 5, 0, Math.PI * 2);
     ctx.fill();
   });
 
   game.enemyShots.forEach((shot) => {
     ctx.fillStyle = "#b8f7d4";
     ctx.beginPath();
-    ctx.ellipse(shot.x, shot.y, 9, 6, 0.2, 0, Math.PI * 2);
+    ctx.ellipse(shot.x, shot.y, 7, 5, 0.2, 0, Math.PI * 2);
     ctx.fill();
   });
 
@@ -1548,29 +1316,31 @@ const drawGame = (canvas: HTMLCanvasElement, game: GameModel, charge: ChargeStat
   game.floatingTexts.forEach((text) => {
     ctx.globalAlpha = clamp(text.ttl, 0, 1);
     ctx.fillStyle = text.color;
-    ctx.font = "700 17px sans-serif";
+    ctx.font = "700 14px sans-serif";
     ctx.textAlign = "center";
     ctx.fillText(text.text, text.x, text.y);
     ctx.globalAlpha = 1;
   });
 
+  drawHUD(ctx, game);
+
   if (game.isGameOver) {
-    ctx.fillStyle = "rgba(13, 7, 24, 0.72)";
+    ctx.fillStyle = "rgba(13, 7, 24, 0.75)";
     ctx.fillRect(0, 0, WIDTH, HEIGHT);
     ctx.fillStyle = "#fff3d7";
-    ctx.font = "800 42px sans-serif";
+    ctx.font = "800 36px sans-serif";
     ctx.textAlign = "center";
-    ctx.fillText("万圣幽灵吃掉了国王布丁", WIDTH / 2, HEIGHT / 2 - 20);
-    ctx.font = "600 20px sans-serif";
-    ctx.fillText("点击右侧重新开始，再守护一次甜点王国", WIDTH / 2, HEIGHT / 2 + 24);
+    ctx.fillText("万圣幽灵吃掉了国王布丁", WIDTH / 2, HEIGHT / 2 - 16);
+    ctx.font = "600 16px sans-serif";
+    ctx.fillText("点击重新开始按钮再来一局", WIDTH / 2, HEIGHT / 2 + 20);
   }
 };
 
 export default function App() {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const gameRef = useRef<GameModel>(createGame());
-  const chargeRef = useRef<ChargeState>({ active: false, startedAt: 0, target: getDefaultAimTarget() });
-  const [snapshot, setSnapshot] = useState<GameSnapshot>(() => makeSnapshot(gameRef.current, chargeRef.current));
+  const hoveredLaneRef = useRef<number>(-1);
+  const [snapshot, setSnapshot] = useState<GameSnapshot>(() => makeSnapshot(gameRef.current));
 
   useEffect(() => {
     let animationFrame = 0;
@@ -1579,13 +1349,11 @@ export default function App() {
     const tick = (now: number) => {
       const dt = Math.min(0.034, (now - last) / 1000);
       last = now;
-      updateGame(gameRef.current, chargeRef.current, dt);
-
+      updateGame(gameRef.current, dt);
       if (canvasRef.current) {
-        drawGame(canvasRef.current, gameRef.current, chargeRef.current);
+        drawGame(canvasRef.current, gameRef.current, hoveredLaneRef.current);
       }
-
-      setSnapshot(makeSnapshot(gameRef.current, chargeRef.current));
+      setSnapshot(makeSnapshot(gameRef.current));
       animationFrame = requestAnimationFrame(tick);
     };
 
@@ -1593,211 +1361,132 @@ export default function App() {
     return () => cancelAnimationFrame(animationFrame);
   }, []);
 
+  const getLaneFromEvent = useCallback((event: React.PointerEvent<HTMLCanvasElement> | React.MouseEvent<HTMLCanvasElement>) => {
+    const canvas = canvasRef.current;
+    if (!canvas) return -1;
+    const rect = canvas.getBoundingClientRect();
+    const scaleY = HEIGHT / rect.height;
+    const y = (event.clientY - rect.top) * scaleY;
+    const scaleX = WIDTH / rect.width;
+    const x = (event.clientX - rect.left) * scaleX;
+
+    if (x < CANNON_X - 30 || x > CANNON_X + 70) return -1;
+
+    for (let i = 0; i < NUM_LANES; i++) {
+      const laneCenter = LANE_Y(i);
+      if (Math.abs(y - laneCenter) < LANE_HEIGHT / 2 - 10) return i;
+    }
+    return -1;
+  }, []);
+
+  const handleCanvasClick = useCallback((event: React.MouseEvent<HTMLCanvasElement>) => {
+    const canvas = canvasRef.current;
+    if (!canvas) return;
+    const rect = canvas.getBoundingClientRect();
+    const scaleY = HEIGHT / rect.height;
+    const y = (event.clientY - rect.top) * scaleY;
+    const scaleX = WIDTH / rect.width;
+    const x = (event.clientX - rect.left) * scaleX;
+
+    for (let i = 0; i < NUM_LANES; i++) {
+      const laneCenter = LANE_Y(i);
+      if (Math.abs(y - laneCenter) < LANE_HEIGHT / 2) {
+        if (x >= CANNON_X - 50 && x <= WIDTH) {
+          firePudding(gameRef.current, i);
+          return;
+        }
+      }
+    }
+  }, []);
+
+  const handleCanvasMove = useCallback((event: React.MouseEvent<HTMLCanvasElement>) => {
+    hoveredLaneRef.current = getLaneFromEvent(event);
+  }, [getLaneFromEvent]);
+
+  const handleCanvasLeave = useCallback(() => {
+    hoveredLaneRef.current = -1;
+  }, []);
+
   const selectPudding = useCallback((kind: PuddingKind) => {
     gameRef.current.selected = kind;
-    setSnapshot(makeSnapshot(gameRef.current, chargeRef.current));
+    setSnapshot(makeSnapshot(gameRef.current));
   }, []);
 
-  const updateAim = useCallback((event: React.PointerEvent<HTMLElement>) => {
-    const point = getCanvasPoint(event);
-
-    if (point) {
-      chargeRef.current.target = point;
-    }
+  const setSpeed = useCallback((speed: number) => {
+    gameRef.current.speed = speed;
+    gameRef.current.paused = false;
+    setSnapshot(makeSnapshot(gameRef.current));
   }, []);
 
-  const beginCharge = useCallback((event: React.PointerEvent<HTMLElement>) => {
-    event.preventDefault();
-    const game = gameRef.current;
-    const selected = PUDDINGS[game.selected];
-    const point = getCanvasPoint(event);
-
-    if (game.isGameOver) {
-      return;
-    }
-
-    if (game.gold < selected.cost) {
-      addText(game, CANNON.x + 12, CANNON.y - 56, "金币不足，等奶油布丁产钱", "#ff8fab");
-      return;
-    }
-
-    if (game.puddingCooldowns[game.selected] > 0) {
-      addText(game, CANNON.x + 12, CANNON.y - 56, `${selected.shortName}还要 ${game.puddingCooldowns[game.selected].toFixed(1)} 秒`, "#ffc2d1");
-      return;
-    }
-
-    if (point) {
-      chargeRef.current.target = point;
-    }
-
-    event.currentTarget.setPointerCapture(event.pointerId);
-    chargeRef.current.active = true;
-    chargeRef.current.startedAt = performance.now();
-  }, []);
-
-  const finishCharge = useCallback((event: React.PointerEvent<HTMLElement>) => {
-    event.preventDefault();
-    const point = getCanvasPoint(event);
-
-    if (point) {
-      chargeRef.current.target = point;
-    }
-
-    if (!chargeRef.current.active) {
-      return;
-    }
-
-    const target = chargeRef.current.target;
-    chargeRef.current.active = false;
-    firePudding(gameRef.current, target);
-
-    if (event.currentTarget.hasPointerCapture(event.pointerId)) {
-      event.currentTarget.releasePointerCapture(event.pointerId);
-    }
-  }, []);
-
-  const cancelCharge = useCallback(() => {
-    chargeRef.current.active = false;
+  const togglePause = useCallback(() => {
+    gameRef.current.paused = !gameRef.current.paused;
+    setSnapshot(makeSnapshot(gameRef.current));
   }, []);
 
   const restart = useCallback(() => {
     gameRef.current = createGame();
-    chargeRef.current = { active: false, startedAt: 0, target: getDefaultAimTarget() };
-    setSnapshot(makeSnapshot(gameRef.current, chargeRef.current));
+    setSnapshot(makeSnapshot(gameRef.current));
   }, []);
 
-  const selected = PUDDINGS[snapshot.selected];
-  const selectedIsAffordable = snapshot.gold >= selected.cost;
-  const selectedIsReady = snapshot.selectedCooldown <= 0;
-
   return (
-    <div className="app">
-      <header className="hero">
-        <div>
-          <p className="eyebrow">Halloween Pudding Defense</p>
-          <h1>布丁守卫战</h1>
-          <p className="tagline">幽灵们万圣节讨不到糖，决定来吃国王布丁。装填布丁炮台，守住甜点王国!</p>
-        </div>
-        <div className="hero-badge">React 主游戏 + Vue 图鉴</div>
-      </header>
+    <div className="game-app">
+      <div className="game-container">
+        <canvas
+          ref={canvasRef}
+          className="game-canvas"
+          width={WIDTH}
+          height={HEIGHT}
+          onClick={handleCanvasClick}
+          onMouseMove={handleCanvasMove}
+          onMouseLeave={handleCanvasLeave}
+          aria-label="布丁守卫战战场"
+        />
 
-      <main className="layout">
-        <section className="arena-card">
-          <div className="canvas-frame">
-            <canvas
-              ref={canvasRef}
-              className="battlefield"
-              width={WIDTH}
-              height={HEIGHT}
-              onPointerDown={beginCharge}
-              onPointerMove={updateAim}
-              onPointerUp={finishCharge}
-              onPointerCancel={cancelCharge}
-              onPointerLeave={cancelCharge}
-              aria-label="布丁守卫战战场"
-            />
-          </div>
-          <div className="quick-tip">
-            <strong>玩法:</strong> 先选择布丁，按住战场拖到鼠标位置瞄准，炮口会画出一条到鼠标点的抛物线，松开后布丁沿这条曲线飞出。
-          </div>
-        </section>
-
-        <aside className="control-card">
-          <section className="stats-grid" aria-label="游戏状态">
-            <div>
-              <span>金币</span>
-              <strong>{snapshot.gold}</strong>
-            </div>
-            <div>
-              <span>国王生命</span>
-              <strong>
-                {snapshot.kingHp}/{KING.maxHp}
-              </strong>
-            </div>
-            <div>
-              <span>波次</span>
-              <strong>{snapshot.wave}</strong>
-            </div>
-            <div>
-              <span>得分</span>
-              <strong>{snapshot.score}</strong>
-            </div>
-          </section>
-
-          <section className="loadout">
-            <div className="section-title">
-              <h2>布丁炮台</h2>
-              <span>{snapshot.towerCount} 个地面布丁</span>
-            </div>
-            <div className="pudding-cards">
-              {Object.values(PUDDINGS).map((pudding) => (
+        <div className="bottom-bar">
+          <div className="pudding-selector">
+            {Object.values(PUDDINGS).map((pudding) => {
+              const cd = snapshot.cooldowns[pudding.kind];
+              const isSelected = snapshot.selected === pudding.kind;
+              const isCooling = cd > 0;
+              return (
                 <button
                   key={pudding.kind}
                   type="button"
-                  className={`pudding-card ${snapshot.selected === pudding.kind ? "selected" : ""} ${
-                    snapshot.cooldowns[pudding.kind] > 0 ? "cooling" : ""
-                  }`}
+                  className={`pudding-btn ${isSelected ? "active" : ""} ${isCooling ? "cooling" : ""}`}
                   onClick={() => selectPudding(pudding.kind)}
-                  style={
-                    {
-                      "--pudding-color": pudding.color,
-                      "--pudding-accent": pudding.accent,
-                      "--cooldown": `${(snapshot.cooldowns[pudding.kind] / pudding.cannonCooldown) * 100}%`,
-                    } as React.CSSProperties
-                  }
+                  style={{ "--pcolor": pudding.color, "--paccent": pudding.accent } as React.CSSProperties}
                 >
-                  <span className="pudding-orb" />
-                  <span>
-                    <strong>{pudding.name}</strong>
-                    <small>
-                      {pudding.cost} 金币 / {pudding.cannonCooldownLabel}
-                      {snapshot.cooldowns[pudding.kind] > 0 ? ` / 冷却 ${snapshot.cooldowns[pudding.kind].toFixed(1)}s` : ""}
-                    </small>
-                  </span>
+                  <span className="pudding-icon" />
+                  <span className="pudding-label">{pudding.shortName}</span>
+                  {isCooling && <span className="pudding-cd">{cd.toFixed(1)}s</span>}
+                  <span className="pudding-cost">{pudding.cost}⚡</span>
                 </button>
-              ))}
-            </div>
-          </section>
+              );
+            })}
+          </div>
 
-          <section className="fire-panel">
-            <div className="selected-line">
-              <span>当前装填</span>
-              <strong>{selected.name}</strong>
-            </div>
-            <div className="charge-meter" aria-label="瞄准锁定条">
-              <span style={{ width: `${snapshot.chargeRatio * 100}%` }} />
-            </div>
-            <div className="cooldown-meter" aria-label="当前布丁冷却条">
-              <span style={{ width: `${(1 - snapshot.selectedCooldownRatio) * 100}%` }} />
-            </div>
-            <button
-              type="button"
-              className="fire-button"
-              disabled={!selectedIsAffordable || !selectedIsReady || snapshot.isGameOver}
-              onPointerDown={beginCharge}
-              onPointerUp={finishCharge}
-              onPointerCancel={cancelCharge}
-              onPointerLeave={cancelCharge}
-            >
-              {snapshot.isCharging
-                ? "松开发射!"
-                : !selectedIsAffordable
-                  ? "金币不足"
-                  : selectedIsReady
-                    ? "按住后在战场拖动瞄准"
-                    : `装填冷却 ${snapshot.selectedCooldown.toFixed(1)}s`}
+          <div className="game-controls">
+            <button type="button" className={`ctrl-btn ${snapshot.paused ? "active" : ""}`} onClick={togglePause}>
+              ⏸
             </button>
-            <p>
-              每种布丁有独立装填 CD：焦糖短、奶油中、巧克力长。切换布丁可以穿插发射，但高经济和强控制不能连续堆叠。
-            </p>
-            <button type="button" className="restart-button" onClick={restart}>
-              {snapshot.isGameOver ? "重新开始" : "重置本局"}
+            <button type="button" className={`ctrl-btn ${!snapshot.paused && snapshot.speed === 1 ? "active" : ""}`} onClick={() => setSpeed(1)}>
+              1X
             </button>
-          </section>
+            <button type="button" className={`ctrl-btn ${!snapshot.paused && snapshot.speed === 2 ? "active" : ""}`} onClick={() => setSpeed(2)}>
+              2X
+            </button>
+            <button type="button" className="ctrl-btn restart" onClick={restart}>
+              ↺
+            </button>
+          </div>
+        </div>
+      </div>
 
-          <VueCodexHost />
-        </aside>
-      </main>
+      <div className="game-tip">
+        <strong>玩法：</strong>选择底部布丁，点击战场任意一路即可向该路发射布丁。布丁砸中幽灵触发技能，落地部署为防御塔。
+      </div>
+
+      <VueCodexHost />
     </div>
   );
 }

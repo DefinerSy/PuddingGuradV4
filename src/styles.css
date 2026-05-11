@@ -4,7 +4,7 @@
 
 :root {
   color: #fff8e8;
-  background: #120a1d;
+  background: #0d0614;
   font-family:
     Inter, "Microsoft YaHei", "PingFang SC", "Hiragino Sans GB", "Noto Sans CJK SC", Arial, sans-serif;
   font-synthesis: none;
@@ -16,293 +16,172 @@ body {
   min-height: 100vh;
   margin: 0;
   background:
-    radial-gradient(circle at 16% 8%, rgba(255, 186, 73, 0.16), transparent 24rem),
-    radial-gradient(circle at 88% 8%, rgba(169, 115, 255, 0.18), transparent 25rem),
-    linear-gradient(135deg, #100719 0%, #201232 48%, #0e0817 100%);
+    radial-gradient(circle at 16% 8%, rgba(255, 186, 73, 0.1), transparent 24rem),
+    radial-gradient(circle at 88% 8%, rgba(169, 115, 255, 0.12), transparent 25rem),
+    linear-gradient(135deg, #0d0614 0%, #1a0f2e 48%, #0d0614 100%);
 }
 
 button {
   font: inherit;
 }
 
-.app {
-  width: min(1440px, 100%);
+.game-app {
+  width: min(1100px, 100%);
   margin: 0 auto;
-  padding: 28px;
+  padding: 20px;
 }
 
-.hero {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 24px;
-  margin-bottom: 22px;
-}
-
-.eyebrow {
-  margin: 0 0 6px;
-  color: #ffca7a;
-  font-size: 0.78rem;
-  font-weight: 800;
-  letter-spacing: 0.18em;
-  text-transform: uppercase;
-}
-
-.hero h1 {
-  margin: 0;
-  font-size: clamp(2.2rem, 5vw, 4.4rem);
-  line-height: 1;
-}
-
-.tagline {
-  max-width: 720px;
-  margin: 12px 0 0;
-  color: rgba(255, 248, 232, 0.78);
-}
-
-.hero-badge {
-  flex: 0 0 auto;
-  border: 1px solid rgba(255, 202, 122, 0.45);
-  border-radius: 999px;
-  padding: 10px 16px;
-  color: #ffdd9a;
-  background: rgba(255, 202, 122, 0.08);
-  box-shadow: 0 0 26px rgba(255, 202, 122, 0.1);
-}
-
-.layout {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) 390px;
-  gap: 22px;
-  align-items: start;
-}
-
-.arena-card,
-.control-card {
+.game-container {
+  position: relative;
   border: 1px solid rgba(255, 255, 255, 0.12);
-  border-radius: 28px;
-  background: rgba(18, 10, 29, 0.72);
-  box-shadow: 0 24px 80px rgba(0, 0, 0, 0.26);
-  backdrop-filter: blur(16px);
-}
-
-.arena-card {
-  padding: 16px;
-}
-
-.canvas-frame {
+  border-radius: 20px;
   overflow: hidden;
-  border: 1px solid rgba(255, 255, 255, 0.12);
-  border-radius: 22px;
-  background: #160d2f;
+  background: #120a1d;
+  box-shadow:
+    0 24px 80px rgba(0, 0, 0, 0.4),
+    0 0 0 1px rgba(255, 202, 122, 0.08);
 }
 
-.battlefield {
+.game-canvas {
   display: block;
   width: 100%;
   height: auto;
-  cursor: crosshair;
+  cursor: pointer;
   touch-action: none;
   user-select: none;
 }
 
-.quick-tip {
-  margin-top: 12px;
-  border-radius: 18px;
-  padding: 12px 14px;
-  color: rgba(255, 248, 232, 0.82);
-  background: rgba(255, 255, 255, 0.07);
-}
-
-.quick-tip strong {
-  color: #ffca7a;
-}
-
-.control-card {
-  display: grid;
-  gap: 16px;
-  padding: 18px;
-}
-
-.stats-grid {
-  display: grid;
-  grid-template-columns: repeat(2, 1fr);
-  gap: 10px;
-}
-
-.stats-grid div {
-  border: 1px solid rgba(255, 255, 255, 0.1);
-  border-radius: 18px;
-  padding: 12px;
-  background: rgba(255, 255, 255, 0.07);
-}
-
-.stats-grid span,
-.selected-line span,
-.section-title span {
-  display: block;
-  color: rgba(255, 248, 232, 0.6);
-  font-size: 0.78rem;
-}
-
-.stats-grid strong {
-  display: block;
-  margin-top: 2px;
-  color: #ffdd9a;
-  font-size: 1.35rem;
-}
-
-.section-title,
-.selected-line {
+.bottom-bar {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 12px;
+  padding: 12px 16px;
+  background: rgba(13, 6, 20, 0.92);
+  border-top: 1px solid rgba(255, 255, 255, 0.08);
 }
 
-.section-title h2 {
-  margin: 0;
-  font-size: 1.05rem;
-}
-
-.pudding-cards {
-  display: grid;
+.pudding-selector {
+  display: flex;
   gap: 10px;
-  margin-top: 10px;
+  flex: 1;
 }
 
-.pudding-card {
+.pudding-btn {
   position: relative;
-  overflow: hidden;
-  display: grid;
-  grid-template-columns: auto 1fr;
-  gap: 12px;
+  display: flex;
+  flex-direction: column;
   align-items: center;
-  width: 100%;
-  border: 1px solid rgba(255, 255, 255, 0.12);
-  border-radius: 18px;
-  padding: 12px;
+  gap: 4px;
+  padding: 10px 16px;
+  border: 2px solid rgba(255, 255, 255, 0.12);
+  border-radius: 14px;
+  background: rgba(255, 255, 255, 0.05);
   color: inherit;
-  text-align: left;
-  background: rgba(255, 255, 255, 0.06);
   cursor: pointer;
-  transition:
-    transform 160ms ease,
-    border-color 160ms ease,
-    background 160ms ease;
+  transition: all 160ms ease;
+  min-width: 80px;
 }
 
-.pudding-card::after {
-  position: absolute;
-  inset: auto 0 0;
-  height: 4px;
-  background: linear-gradient(90deg, var(--pudding-color), var(--pudding-accent));
-  content: "";
-  opacity: 0;
-  transform: translateX(calc(-1 * var(--cooldown, 0%)));
-  transition:
-    opacity 120ms ease,
-    transform 120ms linear;
+.pudding-btn:hover {
+  border-color: var(--pcolor);
+  background: color-mix(in srgb, var(--pcolor) 12%, transparent);
+  transform: translateY(-2px);
 }
 
-.pudding-card.cooling::after {
-  opacity: 0.9;
+.pudding-btn.active {
+  border-color: var(--pcolor);
+  background: color-mix(in srgb, var(--pcolor) 18%, transparent);
+  box-shadow: 0 0 20px color-mix(in srgb, var(--pcolor) 30%, transparent);
+  transform: translateY(-2px);
 }
 
-.pudding-card:hover,
-.pudding-card.selected {
-  transform: translateY(-1px);
-  border-color: var(--pudding-color);
-  background: color-mix(in srgb, var(--pudding-color) 18%, transparent);
+.pudding-btn.cooling {
+  opacity: 0.65;
 }
 
-.pudding-card small {
-  display: block;
-  margin-top: 2px;
-  color: rgba(255, 248, 232, 0.65);
-}
-
-.pudding-orb {
-  width: 38px;
-  height: 32px;
+.pudding-icon {
+  width: 36px;
+  height: 30px;
   border-radius: 50%;
-  background: linear-gradient(160deg, #ffffff 0%, var(--pudding-color) 42%, var(--pudding-accent) 100%);
-  box-shadow: 0 0 18px color-mix(in srgb, var(--pudding-color) 58%, transparent);
+  background: linear-gradient(160deg, #ffffff 0%, var(--pcolor) 42%, var(--paccent) 100%);
+  box-shadow: 0 0 14px color-mix(in srgb, var(--pcolor) 50%, transparent);
 }
 
-.fire-panel {
-  display: grid;
-  gap: 10px;
-  border: 1px solid rgba(255, 202, 122, 0.18);
-  border-radius: 22px;
-  padding: 14px;
-  background: rgba(255, 202, 122, 0.06);
-}
-
-.charge-meter,
-.cooldown-meter {
-  overflow: hidden;
-  height: 14px;
-  border-radius: 999px;
-  background: rgba(0, 0, 0, 0.35);
-}
-
-.charge-meter span,
-.cooldown-meter span {
-  display: block;
-  height: 100%;
-  border-radius: inherit;
-  transition: width 80ms linear;
-}
-
-.charge-meter span {
-  background: linear-gradient(90deg, #ffd166, #ff8fab, #a36bff);
-}
-
-.cooldown-meter {
-  height: 8px;
-}
-
-.cooldown-meter span {
-  background: linear-gradient(90deg, #8de9ff, #ffd166);
-}
-
-.fire-button,
-.restart-button {
-  border: 0;
-  border-radius: 999px;
-  padding: 13px 16px;
-  color: #21102f;
-  font-weight: 900;
-  cursor: pointer;
-}
-
-.fire-button {
-  background: linear-gradient(135deg, #ffd166, #ff9f1c);
-  box-shadow: 0 12px 24px rgba(255, 159, 28, 0.22);
-  touch-action: none;
-}
-
-.fire-button:disabled {
-  color: rgba(255, 248, 232, 0.55);
-  background: rgba(255, 255, 255, 0.12);
-  box-shadow: none;
-  cursor: not-allowed;
-}
-
-.restart-button {
+.pudding-label {
+  font-size: 0.82rem;
+  font-weight: 700;
   color: #fff8e8;
+}
+
+.pudding-cd {
+  font-size: 0.7rem;
+  color: #ff8fab;
+  font-weight: 700;
+}
+
+.pudding-cost {
+  font-size: 0.7rem;
+  color: #ffd166;
+  font-weight: 600;
+}
+
+.game-controls {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+}
+
+.ctrl-btn {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 38px;
+  height: 38px;
+  border: 1px solid rgba(255, 255, 255, 0.15);
+  border-radius: 10px;
+  background: rgba(255, 255, 255, 0.06);
+  color: #fff8e8;
+  font-size: 0.85rem;
+  font-weight: 800;
+  cursor: pointer;
+  transition: all 120ms ease;
+}
+
+.ctrl-btn:hover {
   background: rgba(255, 255, 255, 0.12);
+  border-color: rgba(255, 255, 255, 0.3);
 }
 
-.fire-panel p {
-  margin: 0;
-  color: rgba(255, 248, 232, 0.68);
-  font-size: 0.9rem;
-  line-height: 1.55;
+.ctrl-btn.active {
+  background: rgba(255, 209, 102, 0.2);
+  border-color: #ffd166;
+  color: #ffd166;
 }
 
+.ctrl-btn.restart {
+  font-size: 1.1rem;
+  margin-left: 4px;
+}
+
+.game-tip {
+  margin-top: 12px;
+  border-radius: 14px;
+  padding: 12px 16px;
+  color: rgba(255, 248, 232, 0.78);
+  background: rgba(255, 255, 255, 0.05);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  font-size: 0.88rem;
+  line-height: 1.5;
+}
+
+.game-tip strong {
+  color: #ffca7a;
+}
+
+/* Vue Codex Styles */
 .vue-codex-host {
+  margin-top: 16px;
   min-height: 220px;
 }
 
@@ -310,9 +189,9 @@ button {
   display: grid;
   gap: 14px;
   border: 1px solid rgba(164, 107, 255, 0.25);
-  border-radius: 22px;
+  border-radius: 18px;
   padding: 14px;
-  background: rgba(164, 107, 255, 0.07);
+  background: rgba(164, 107, 255, 0.05);
 }
 
 .codex-heading {
@@ -345,9 +224,9 @@ button {
   display: grid;
   grid-template-columns: auto 1fr;
   gap: 10px;
-  border-radius: 16px;
+  border-radius: 14px;
   padding: 10px;
-  background: rgba(255, 255, 255, 0.065);
+  background: rgba(255, 255, 255, 0.055);
 }
 
 .codex-item header {
@@ -432,36 +311,27 @@ button {
   border-radius: 50% 50% 42% 42%;
 }
 
-@media (max-width: 1180px) {
-  .layout {
-    grid-template-columns: 1fr;
-  }
-
-  .control-card {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
-
-  .stats-grid,
-  .vue-codex-host {
-    grid-column: 1 / -1;
-  }
-}
-
 @media (max-width: 760px) {
-  .app {
-    padding: 16px;
+  .game-app {
+    padding: 8px;
   }
 
-  .hero {
-    align-items: flex-start;
-    flex-direction: column;
+  .bottom-bar {
+    flex-wrap: wrap;
+    padding: 10px 12px;
   }
 
-  .control-card {
-    grid-template-columns: 1fr;
+  .pudding-selector {
+    gap: 6px;
   }
 
-  .stats-grid {
-    grid-template-columns: 1fr;
+  .pudding-btn {
+    padding: 8px 10px;
+    min-width: 64px;
+  }
+
+  .pudding-icon {
+    width: 28px;
+    height: 24px;
   }
 }
