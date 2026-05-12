@@ -19,6 +19,20 @@ const SHOT_ORIGIN = { x: CANNON.x + 38, y: CANNON.y - 16 };
 const MAX_FUSION_LEVEL = 3;
 const FUSION_DISTANCE = 58;
 
+/** 右侧幽灵南瓜城：抛射落点在此区域会攻城（类似战争进化史拆基地），不再部署布丁塔 */
+const ENEMY_BASE_SIEGE_X_MIN = WIDTH - 102;
+
+const ENEMY_BASE = {
+  cx: WIDTH - 76,
+  cy: GROUND_Y - 64,
+  siegeGroundXMin: ENEMY_BASE_SIEGE_X_MIN,
+  /** 布丁塔落点中心不会超过此 x，与攻城带留出间隔 */
+  towerPlaceMaxX: ENEMY_BASE_SIEGE_X_MIN - 44,
+  maxHp: 2860,
+};
+
+const ENEMY_BASE_BULLET_TARGET = -2;
+
 interface Projectile {
   id: number;
   kind: PuddingKind;
@@ -103,6 +117,8 @@ interface FloatingText {
 interface GameModel {
   gold: number;
   kingHp: number;
+  enemyBaseHp: number;
+  enemyBaseMaxHp: number;
   wave: number;
   score: number;
   selected: PuddingKind;
@@ -119,6 +135,7 @@ interface GameModel {
   nextId: number;
   nextBossWave: number;
   isGameOver: boolean;
+  playerWon: boolean;
 }
 
 interface ChargeState {
@@ -130,12 +147,15 @@ interface ChargeState {
 interface GameSnapshot {
   gold: number;
   kingHp: number;
+  enemyBaseHp: number;
+  enemyBaseMaxHp: number;
   wave: number;
   score: number;
   selected: PuddingKind;
   isCharging: boolean;
   chargeRatio: number;
   isGameOver: boolean;
+  playerWon: boolean;
   towerCount: number;
   enemyCount: number;
   selectedCooldown: number;
@@ -264,8 +284,8 @@ const getTowerStats = (ingredients: PuddingKind[]): TowerStats => {
         slowSeconds: 0,
         knockback: 0,
         goldOnHit: 0,
-        goldInterval: 3,
-        goldAmount: 12,
+        goldInterval: 3.45,
+        goldAmount: 7,
         shieldInterval: 0,
         shieldCap: 0,
         auraSlowRadius: 0,
@@ -319,9 +339,9 @@ const getTowerStats = (ingredients: PuddingKind[]): TowerStats => {
     splashRadius: counts.caramel >= 2 ? 46 + level * 18 : hasCaramel && hasChocolate ? 36 + level * 12 : 0,
     slowSeconds: hasCaramel && hasChocolate ? 1.8 + counts.chocolate * 0.8 : 0,
     knockback: counts.caramel >= 2 ? 18 + counts.caramel * 12 : 0,
-    goldOnHit: hasCaramel && hasCream ? 2 + counts.cream * 3 : 0,
-    goldInterval: hasCream ? clamp(3.15 - counts.cream * 0.48 - level * 0.12, 1.35, 3.2) : 0,
-    goldAmount: hasCream ? 7 + counts.cream * 6 + level * 2 : 0,
+    goldOnHit: hasCaramel && hasCream ? 1 + counts.cream * 2 : 0,
+    goldInterval: hasCream ? clamp(3.35 - counts.cream * 0.42 - level * 0.1, 1.55, 3.45) : 0,
+    goldAmount: hasCream ? 5 + counts.cream * 4 + level * 1 : 0,
     shieldInterval: hasChocolate ? clamp(4.05 - counts.chocolate * 0.55 - level * 0.12, 1.8, 4.05) : 0,
     shieldCap: hasChocolate ? 2 + counts.chocolate + Math.floor(level / 2) : 0,
     auraSlowRadius: counts.chocolate >= 2 && !hasCaramel ? 96 + level * 20 : 0,
@@ -348,6 +368,8 @@ const getTowerColors = (tower: Tower) => {
 const createGame = (): GameModel => ({
   gold: 88,
   kingHp: KING.maxHp,
+  enemyBaseHp: ENEMY_BASE.maxHp,
+  enemyBaseMaxHp: ENEMY_BASE.maxHp,
   wave: 1,
   score: 0,
   selected: "caramel",
@@ -364,6 +386,7 @@ const createGame = (): GameModel => ({
   nextId: 1,
   nextBossWave: 5,
   isGameOver: false,
+  playerWon: false,
 });
 
 const addText = (game: GameModel, x: number, y: number, text: string, color = "#fff3d7") => {
@@ -384,12 +407,15 @@ const makeSnapshot = (game: GameModel, charge: ChargeState): GameSnapshot => {
   return {
     gold: Math.floor(game.gold),
     kingHp: Math.max(0, Math.ceil(game.kingHp)),
+    enemyBaseHp: Math.max(0, Math.ceil(game.enemyBaseHp)),
+    enemyBaseMaxHp: game.enemyBaseMaxHp,
     wave: game.wave,
     score: game.score,
     selected: game.selected,
     isCharging: charge.active,
     chargeRatio: getChargeRatio(charge),
     isGameOver: game.isGameOver,
+    playerWon: game.playerWon,
     towerCount: game.towers.length,
     enemyCount: game.enemies.length,
     selectedCooldown,
@@ -551,6 +577,12 @@ const spawnBoss = (game: GameModel) => {
   addText(game, WIDTH - 180, 116, "南瓜幽灵王出现!", "#ff9f1c");
 };
 
+const getScaledEnemyGoldReward = (kind: EnemyKind, wave: number) => {
+  const baseGold = getEnemyReward(kind).gold;
+  const decay = 1 / (1 + Math.max(0, wave - 4) * 0.065);
+  return Math.max(3, Math.round(baseGold * decay));
+};
+
 const spawnEnemy = (game: GameModel) => {
   const eliteChance = Math.min(0.12 + game.wave * 0.025, 0.34);
   const armoredChance = game.wave >= 4 ? Math.min(0.08 + game.wave * 0.012, 0.22) : 0;
@@ -587,7 +619,7 @@ const spawnEnemy = (game: GameModel) => {
     kind = roll < cursor ? "ranged" : "normal";
   }
 
-  const hpScale = 1 + (game.wave - 1) * 0.12;
+  const hpScale = 1 + (game.wave - 1) * 0.128;
   pushEnemy(game, kind, hpScale);
 };
 
@@ -616,7 +648,25 @@ const damageKing = (game: GameModel, amount: number, x = KING.x + KING.width / 2
   if (game.kingHp <= 0) {
     game.kingHp = 0;
     game.isGameOver = true;
+    game.playerWon = false;
     addText(game, KING.x + 60, KING.y - 32, "国王布丁被幽灵吃掉了", "#ff5d73");
+  }
+};
+
+const damageEnemyBase = (game: GameModel, amount: number, label: string, color = "#ffb703") => {
+  if (game.isGameOver) {
+    return;
+  }
+
+  game.enemyBaseHp -= amount;
+  game.score += Math.round(amount * 0.2);
+  addText(game, ENEMY_BASE.cx, ENEMY_BASE.cy - 52, `${label} -${Math.round(amount)}`, color);
+
+  if (game.enemyBaseHp <= 0) {
+    game.enemyBaseHp = 0;
+    game.isGameOver = true;
+    game.playerWon = true;
+    addText(game, ENEMY_BASE.cx, ENEMY_BASE.cy - 92, "南瓜幽灵城被攻破!", "#8df7a4");
   }
 };
 
@@ -664,7 +714,7 @@ const fuseTower = (game: GameModel, tower: Tower, kind: PuddingKind) => {
   tower.shield = Math.min(stats.shieldCap, tower.shield + (kind === "chocolate" ? 1 : 0));
 
   if (kind === "cream") {
-    const bonus = 6 + countIngredients(tower.ingredients).cream * 4;
+    const bonus = 4 + countIngredients(tower.ingredients).cream * 2;
     game.gold += bonus;
     addText(game, tower.x, tower.y - 76, `合成返还 +${bonus}`, "#ffe6a7");
   }
@@ -673,7 +723,7 @@ const fuseTower = (game: GameModel, tower: Tower, kind: PuddingKind) => {
 };
 
 const addTower = (game: GameModel, projectile: Projectile) => {
-  const x = clamp(projectile.x, KING.x + KING.width + 42, WIDTH - 70);
+  const x = clamp(projectile.x, KING.x + KING.width + 42, ENEMY_BASE.towerPlaceMaxX);
   const kind = projectile.kind;
   const fusableTower = game.towers
     .filter((tower) => tower.ingredients.length < MAX_FUSION_LEVEL)
@@ -719,8 +769,8 @@ const applyProjectileSkill = (game: GameModel, projectile: Projectile, hitEnemy:
         damageEnemy(game, enemy, damage);
       }
     });
-    game.gold += 14;
-    addText(game, projectile.x, projectile.y - 18, "+14 金币", "#ffe6a7");
+    game.gold += 7;
+    addText(game, projectile.x, projectile.y - 18, "+7 金币", "#ffe6a7");
     return;
   }
 
@@ -737,6 +787,41 @@ const applyProjectileSkill = (game: GameModel, projectile: Projectile, hitEnemy:
     }
   });
   addText(game, hitEnemy.x, GROUND_Y - 46, "巧克力泥潭!", "#c08457");
+};
+
+const applySiegeDamage = (game: GameModel, projectile: Projectile) => {
+  if (projectile.kind === "caramel") {
+    const amount = 86 + projectile.power * 98;
+    damageEnemyBase(game, amount, "焦糖攻城", "#ffd166");
+    const radius = 92;
+    game.enemies.forEach((enemy) => {
+      if (enemy.x >= ENEMY_BASE.siegeGroundXMin - 120 && distance(projectile.x, projectile.y, enemy.x, enemy.y) <= radius + enemy.radius) {
+        damageEnemy(game, enemy, 26 + projectile.power * 20, 1.1);
+        enemy.x += 20 + projectile.power * 34;
+      }
+    });
+    addText(game, projectile.x, projectile.y - 18, "城墙震荡!", "#ffd166");
+    return;
+  }
+
+  if (projectile.kind === "cream") {
+    const amount = 32 + projectile.power * 34;
+    damageEnemyBase(game, amount, "奶油渗城", "#fff3d7");
+    game.gold += 4;
+    addText(game, projectile.x, projectile.y - 18, "+4 金币", "#ffe6a7");
+    return;
+  }
+
+  const amount = 44 + projectile.power * 46;
+  damageEnemyBase(game, amount, "巧克力裂城", "#c08457");
+  game.slowZones.push({
+    id: game.nextId++,
+    x: ENEMY_BASE.cx - 18,
+    y: GROUND_Y - 8,
+    radius: 100,
+    ttl: 3.4,
+  });
+  addText(game, projectile.x, projectile.y - 18, "城基泥泞!", "#c08457");
 };
 
 const getEnemySlowFactor = (game: GameModel, enemy: Enemy) => {
@@ -828,7 +913,7 @@ const updateGame = (game: GameModel, charge: ChargeState, dt: number) => {
 
   if (game.spawnTimer <= 0) {
     spawnEnemy(game);
-    game.spawnTimer = Math.max(0.75, 2.2 - game.wave * 0.11) + Math.random() * 0.75;
+    game.spawnTimer = Math.max(0.7, 2.08 - game.wave * 0.116) + Math.random() * 0.72;
   }
 
   game.projectiles.forEach((projectile) => {
@@ -849,7 +934,12 @@ const updateGame = (game: GameModel, charge: ChargeState, dt: number) => {
     }
 
     if (projectile.y >= GROUND_Y - 16 && projectile.vy > 0) {
-      if (projectile.x > KING.x + KING.width + 26 && projectile.x < WIDTH - 36) {
+      if (projectile.x >= ENEMY_BASE.siegeGroundXMin) {
+        applySiegeDamage(game, projectile);
+        return;
+      }
+
+      if (projectile.x > KING.x + KING.width + 26 && projectile.x < WIDTH - 28) {
         addTower(game, projectile);
       } else {
         addText(game, projectile.x, GROUND_Y - 44, "这里放不下布丁", "#ffc2d1");
@@ -875,9 +965,12 @@ const updateGame = (game: GameModel, charge: ChargeState, dt: number) => {
     tower.shieldTimer -= dt;
 
     if (stats.attackCooldown > 0 && tower.attackTimer <= 0) {
-      const target = game.enemies
-        .filter((enemy) => (!isFlyingEnemy(enemy) || stats.antiAir) && distance(tower.x, tower.y, enemy.x, enemy.y) <= stats.attackRange)
-        .sort((a, b) => a.x - b.x)[0];
+      const inRange = game.enemies.filter(
+        (enemy) => (!isFlyingEnemy(enemy) || stats.antiAir) && distance(tower.x, tower.y, enemy.x, enemy.y) <= stats.attackRange,
+      );
+      const target = inRange.sort((a, b) => a.x - b.x)[0];
+      const canSiegeBase =
+        !target && stats.bulletDamage > 0 && tower.x + stats.attackRange >= ENEMY_BASE.siegeGroundXMin - 6;
 
       if (target) {
         const dx = target.x - tower.x;
@@ -895,6 +988,25 @@ const updateGame = (game: GameModel, charge: ChargeState, dt: number) => {
           slowSeconds: stats.slowSeconds,
           knockback: stats.knockback,
           goldOnHit: stats.goldOnHit,
+          shieldBreak: stats.shieldBreak,
+        });
+        tower.attackTimer = stats.attackCooldown;
+      } else if (canSiegeBase) {
+        const dx = ENEMY_BASE.cx - tower.x;
+        const dy = ENEMY_BASE.cy - (tower.y - 18);
+        const length = Math.max(1, Math.hypot(dx, dy));
+        game.towerBullets.push({
+          id: game.nextId++,
+          x: tower.x,
+          y: tower.y - 18,
+          vx: (dx / length) * 430,
+          vy: (dy / length) * 430,
+          damage: stats.bulletDamage,
+          targetId: ENEMY_BASE_BULLET_TARGET,
+          splashRadius: stats.splashRadius,
+          slowSeconds: stats.slowSeconds,
+          knockback: stats.knockback,
+          goldOnHit: 0,
           shieldBreak: stats.shieldBreak,
         });
         tower.attackTimer = stats.attackCooldown;
@@ -930,6 +1042,42 @@ const updateGame = (game: GameModel, charge: ChargeState, dt: number) => {
 
   const remainingBullets: TowerBullet[] = [];
   game.towerBullets.forEach((bullet) => {
+    if (bullet.targetId === ENEMY_BASE_BULLET_TARGET) {
+      const bx = ENEMY_BASE.cx;
+      const by = ENEMY_BASE.cy;
+
+      if (distance(bullet.x, bullet.y, bx, by) <= 50) {
+        const siegeDamage = bullet.damage * 0.34 + bullet.splashRadius * 0.035 + bullet.knockback * 0.04;
+        damageEnemyBase(game, siegeDamage, "炮塔轰城", "#ffe08a");
+
+        if (bullet.splashRadius > 0) {
+          game.enemies.forEach((enemy) => {
+            if (enemy.x >= ENEMY_BASE.siegeGroundXMin - 150 && distance(bx, by, enemy.x, enemy.y) <= bullet.splashRadius + enemy.radius + 24) {
+              damageEnemy(game, enemy, bullet.damage * 0.32, Math.max(1, bullet.shieldBreak * 0.72));
+            }
+          });
+        }
+
+        if (bullet.slowSeconds > 0) {
+          game.slowZones.push({
+            id: game.nextId++,
+            x: bx,
+            y: GROUND_Y - 8,
+            radius: 78 + bullet.slowSeconds * 8,
+            ttl: bullet.slowSeconds * 0.85,
+          });
+        }
+
+        return;
+      }
+
+      if (bullet.x > -30 && bullet.x < WIDTH + 40 && bullet.y > -30 && bullet.y < HEIGHT + 30) {
+        remainingBullets.push(bullet);
+      }
+
+      return;
+    }
+
     const target = game.enemies.find((enemy) => enemy.id === bullet.targetId);
 
     if (!target) {
@@ -1018,9 +1166,10 @@ const updateGame = (game: GameModel, charge: ChargeState, dt: number) => {
   game.enemies.forEach((enemy) => {
     if (enemy.hp <= 0) {
       const reward = getEnemyReward(enemy.kind);
-      game.gold += reward.gold;
+      const goldReward = getScaledEnemyGoldReward(enemy.kind, game.wave);
+      game.gold += goldReward;
       game.score += reward.score;
-      addText(game, enemy.x, enemy.y - 30, `击退 +${reward.gold}`, "#b8f7d4");
+      addText(game, enemy.x, enemy.y - 30, `击退 +${goldReward}`, "#b8f7d4");
       return;
     }
 
@@ -1251,6 +1400,40 @@ const drawKing = (ctx: CanvasRenderingContext2D, hp: number) => {
   ctx.fillRect(KING.x + 6, KING.y - 20, KING.width - 12, 11);
   ctx.fillStyle = hp > 40 ? "#8df7a4" : "#ff6b6b";
   ctx.fillRect(KING.x + 6, KING.y - 20, (KING.width - 12) * (hp / KING.maxHp), 11);
+};
+
+const drawEnemyCitadel = (ctx: CanvasRenderingContext2D, game: GameModel) => {
+  ctx.save();
+  const cx = ENEMY_BASE.cx;
+  const baseY = GROUND_Y;
+  ctx.fillStyle = "#120818";
+  ctx.fillRect(cx - 46, baseY - 134, 92, 134);
+  ctx.fillStyle = "#1f102c";
+  ctx.fillRect(cx - 60, baseY - 94, 40, 94);
+  ctx.fillRect(cx + 24, baseY - 106, 42, 106);
+  ctx.fillStyle = "#2c1838";
+  ctx.beginPath();
+  ctx.moveTo(cx - 32, baseY - 134);
+  ctx.lineTo(cx, baseY - 172);
+  ctx.lineTo(cx + 32, baseY - 134);
+  ctx.closePath();
+  ctx.fill();
+  ctx.fillStyle = "#e85d2c";
+  ctx.beginPath();
+  ctx.arc(cx, baseY - 156, 23, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.fillStyle = "rgba(0,0,0,0.55)";
+  const barW = 94;
+  const barY = ENEMY_BASE.cy - 108;
+  ctx.fillRect(cx - barW / 2, barY, barW, 9);
+  const ratio = game.enemyBaseMaxHp > 0 ? clamp(game.enemyBaseHp / game.enemyBaseMaxHp, 0, 1) : 0;
+  ctx.fillStyle = ratio > 0.4 ? "#ff9f1c" : ratio > 0.18 ? "#ff6978" : "#ff2d3a";
+  ctx.fillRect(cx - barW / 2, barY, barW * ratio, 9);
+  ctx.fillStyle = "rgba(255, 248, 232, 0.78)";
+  ctx.font = "700 11px sans-serif";
+  ctx.textAlign = "center";
+  ctx.fillText("幽灵南瓜城", cx, barY - 8);
+  ctx.restore();
 };
 
 const drawPlayer = (ctx: CanvasRenderingContext2D, selected: PuddingKind) => {
@@ -1519,6 +1702,7 @@ const drawGame = (canvas: HTMLCanvasElement, game: GameModel, charge: ChargeStat
   });
 
   drawKing(ctx, game.kingHp);
+  drawEnemyCitadel(ctx, game);
   drawPlayer(ctx, game.selected);
   drawTrajectory(ctx, charge);
 
@@ -1560,9 +1744,15 @@ const drawGame = (canvas: HTMLCanvasElement, game: GameModel, charge: ChargeStat
     ctx.fillStyle = "#fff3d7";
     ctx.font = "800 42px sans-serif";
     ctx.textAlign = "center";
-    ctx.fillText("万圣幽灵吃掉了国王布丁", WIDTH / 2, HEIGHT / 2 - 20);
-    ctx.font = "600 20px sans-serif";
-    ctx.fillText("点击右侧重新开始，再守护一次甜点王国", WIDTH / 2, HEIGHT / 2 + 24);
+    if (game.playerWon) {
+      ctx.fillText("幽灵南瓜城倒塌！", WIDTH / 2, HEIGHT / 2 - 20);
+      ctx.font = "600 20px sans-serif";
+      ctx.fillText("甜点王国守住了，点击右侧「重新开始」再玩一局", WIDTH / 2, HEIGHT / 2 + 24);
+    } else {
+      ctx.fillText("万圣幽灵吃掉了国王布丁", WIDTH / 2, HEIGHT / 2 - 20);
+      ctx.font = "600 20px sans-serif";
+      ctx.fillText("点击右侧重新开始，再守护一次甜点王国", WIDTH / 2, HEIGHT / 2 + 24);
+    }
   }
 };
 
@@ -1676,7 +1866,9 @@ export default function App() {
         <div>
           <p className="eyebrow">Halloween Pudding Defense</p>
           <h1>布丁守卫战</h1>
-          <p className="tagline">幽灵们万圣节讨不到糖，决定来吃国王布丁。装填布丁炮台，守住甜点王国!</p>
+          <p className="tagline">
+            幽灵们万圣节讨不到糖，决定来吃国王布丁。守住国王、拆掉右侧幽灵南瓜城才能获胜：把布丁抛到最右侧城墙下可攻城，炮塔射程够远时也会自动轰城。
+          </p>
         </div>
         <div className="hero-badge">React 主游戏 + Vue 图鉴</div>
       </header>
@@ -1698,7 +1890,8 @@ export default function App() {
             />
           </div>
           <div className="quick-tip">
-            <strong>玩法:</strong> 先选择布丁，按住战场拖到鼠标位置瞄准，炮口会画出一条到鼠标点的抛物线，松开后布丁沿这条曲线飞出。
+            <strong>玩法:</strong>{" "}
+            先选择布丁，按住战场拖到鼠标位置瞄准，炮口会画出一条到鼠标点的抛物线，松开后布丁沿这条曲线飞出。把落点放在战场最右侧可轰击幽灵南瓜城；国王与敌城生命见右侧面板。
           </div>
         </section>
 
@@ -1712,6 +1905,12 @@ export default function App() {
               <span>国王生命</span>
               <strong>
                 {snapshot.kingHp}/{KING.maxHp}
+              </strong>
+            </div>
+            <div>
+              <span>敌城耐久</span>
+              <strong>
+                {snapshot.enemyBaseHp}/{snapshot.enemyBaseMaxHp}
               </strong>
             </div>
             <div>
@@ -1791,7 +1990,7 @@ export default function App() {
               每种布丁有独立装填 CD：焦糖短、奶油中、巧克力长。切换布丁可以穿插发射，但高经济和强控制不能连续堆叠。
             </p>
             <button type="button" className="restart-button" onClick={restart}>
-              {snapshot.isGameOver ? "重新开始" : "重置本局"}
+              {snapshot.isGameOver ? (snapshot.playerWon ? "再来一局" : "重新开始") : "重置本局"}
             </button>
           </section>
 
